@@ -275,6 +275,24 @@ function mountCycle(art: HTMLElement): () => void {
   // How far round the circle something on it reaches, in degrees, so arrows stop short of it.
   const gap = (r: number) => ((r + 6) / R) * (180 / Math.PI);
 
+  // Only what changed is written: a frame where nothing moved costs nothing (the browser would
+  // otherwise lay out and repaint the whole drawing 60 times a second).
+  const written = new WeakMap<Element, Map<string, string>>();
+  const changed = (e: Element, key: string, value: string) => {
+    let seen = written.get(e);
+    if (!seen) written.set(e, (seen = new Map()));
+    if (seen.get(key) === value) return false;
+    seen.set(key, value);
+    return true;
+  };
+  const put = (e: Element, name: string, value: string | number) => {
+    const v = String(value);
+    if (changed(e, name, v)) e.setAttribute(name, v);
+  };
+  const putStyle = (e: Element, name: string, value: string) => {
+    if (changed(e, `style ${name}`, value)) (e as SVGElement).style.setProperty(name, value);
+  };
+
   function layout(t: number) {
     const still = reduced.matches;
     STEPS.forEach((step, i) => {
@@ -284,28 +302,29 @@ function mountCycle(art: HTMLElement): () => void {
         mid = (a + b) / 2;
       const start = a + gap(nodes[i].mol.r),
         end = b - gap(nodes[next].mol.r) - 1.5;
-      const dash = still ? '0' : String(-(t * 18) % 13.1);
+      const dash = still ? '0' : (-(t * 18) % 13.1).toFixed(1);
       const lead = arcs[i].lead;
       let from = start;
       if (lead) {
         // Right after Experiment, the arrow goes straight into the logo.
         const at = a + LOGO_AT;
         const into = at - gap(LOGO_R) - start > 3 ? arcPath(start, at - gap(LOGO_R)) : '';
-        lead.base.setAttribute('d', into);
-        lead.flux.setAttribute('d', into);
-        (lead.flux as SVGElement).style.strokeDashoffset = dash;
+        put(lead.base, 'd', into);
+        put(lead.flux, 'd', into);
+        putStyle(lead.flux, 'stroke-dashoffset', dash);
         from = at + gap(LOGO_R);
       }
-      arcs[i].base.setAttribute('d', arcPath(from, end));
-      arcs[i].flux.setAttribute('d', arcPath(from, end - 2));
-      (arcs[i].flux as SVGElement).style.strokeDashoffset = dash;
+      put(arcs[i].base, 'd', arcPath(from, end));
+      put(arcs[i].flux, 'd', arcPath(from, end - 2));
+      putStyle(arcs[i].flux, 'stroke-dashoffset', dash);
       const enzyme = enzymes[i];
       if (enzyme) {
         // Along the top, left to right; along the bottom, drawn the other way so it is not upside down.
         const r = R - 17,
           p = P(mid - 40, r),
           q = P(mid + 40, r);
-        enzyme.setAttribute(
+        put(
+          enzyme,
           'd',
           Math.sin(rad(mid)) > 0.05
             ? `M${f(q.x)} ${f(q.y)} A${r} ${r} 0 0 0 ${f(p.x)} ${f(p.y)}`
@@ -320,57 +339,59 @@ function mountCycle(art: HTMLElement): () => void {
           near = P(mid + (out ? -5 : 5), R + 3),
           ctl = P(mid, R + 34);
         const [from, to] = out ? [near, far] : [far, near];
-        side.path.setAttribute('d', `M${f(from.x)} ${f(from.y)} Q${f(ctl.x)} ${f(ctl.y)} ${f(to.x)} ${f(to.y)}`);
+        put(side.path, 'd', `M${f(from.x)} ${f(from.y)} Q${f(ctl.x)} ${f(ctl.y)} ${f(to.x)} ${f(to.y)}`);
         const at = mid + (out ? 13 : -13),
           lp = P(at, R + 56),
           lines = arrow.side.label;
-        side.text.setAttribute('text-anchor', anchorFor(at));
+        put(side.text, 'text-anchor', anchorFor(at));
         if (!side.text.childNodes.length) for (const text of lines) el('tspan', {}, side.text).textContent = text;
         side.text.childNodes.forEach((ts, k) => {
-          (ts as Element).setAttribute('x', f(lp.x));
-          (ts as Element).setAttribute('y', f(lp.y + 4 + k * 13 - (lines.length - 1) * 6.5));
+          put(ts as Element, 'x', f(lp.x));
+          put(ts as Element, 'y', f(lp.y + 4 + k * 13 - (lines.length - 1) * 6.5));
         });
       }
       if (arrow.badge) {
         const at = a + LOGO_AT,
           bp = P(at),
           glow = hover === 'enzyme' ? 1 : pulse;
-        badge.setAttribute('transform', `translate(${f(bp.x)} ${f(bp.y)}) scale(${(1 + glow * 0.1).toFixed(3)})`);
-        (badge as SVGElement).style.setProperty('--glow', glow.toFixed(2));
+        put(badge, 'transform', `translate(${f(bp.x)} ${f(bp.y)}) scale(${(1 + glow * 0.1).toFixed(3)})`);
+        putStyle(badge, '--glow', glow.toFixed(2));
         const lp = P(at, R + 42);
-        badgeLabel.setAttribute('x', f(lp.x));
-        badgeLabel.setAttribute('y', f(lp.y + 4 + Math.sin(rad(at)) * 4));
-        badgeLabel.setAttribute('text-anchor', anchorFor(at));
-        badgeHit.setAttribute('cx', f(bp.x));
-        badgeHit.setAttribute('cy', f(bp.y));
+        put(badgeLabel, 'x', f(lp.x));
+        put(badgeLabel, 'y', f(lp.y + 4 + Math.sin(rad(at)) * 4));
+        put(badgeLabel, 'text-anchor', anchorFor(at));
+        put(badgeHit, 'cx', f(bp.x));
+        put(badgeHit, 'cy', f(bp.y));
       }
     });
     for (const n of nodes) {
       const a = n.step.at + turn,
         p = P(a),
         lp = P(a, R + n.mol.r + 9);
-      n.mol.g.setAttribute('transform', `translate(${f(p.x)} ${f(p.y)})`);
-      n.label.setAttribute('x', f(lp.x));
-      n.label.setAttribute('y', f(lp.y + 5 + Math.sin(rad(a)) * 5));
-      n.label.setAttribute('text-anchor', anchorFor(a));
-      n.hit.setAttribute('cx', f(p.x));
-      n.hit.setAttribute('cy', f(p.y));
+      put(n.mol.g, 'transform', `translate(${f(p.x)} ${f(p.y)})`);
+      put(n.label, 'x', f(lp.x));
+      put(n.label, 'y', f(lp.y + 5 + Math.sin(rad(a)) * 5));
+      put(n.label, 'text-anchor', anchorFor(a));
+      put(n.hit, 'cx', f(p.x));
+      put(n.hit, 'cy', f(p.y));
       const lit = hover === n.step.name || (hover === null && !still && Math.abs(norm(travel - n.step.at)) < 9);
-      n.g.classList.toggle('is-lit', lit);
-      n.label.classList.toggle('is-lit', lit);
+      if (n.g.classList.contains('is-lit') !== lit) {
+        n.g.classList.toggle('is-lit', lit);
+        n.label.classList.toggle('is-lit', lit);
+      }
     }
     // The molecule going round, with a short tail: into each step, and into Assaycraft, and out the other side.
     const inside = (at: number) =>
       nodes.some((n) => Math.abs(norm(at - n.step.at)) < gap(n.mol.r) - 2) || Math.abs(norm(at - LOGO_AT)) < gap(LOGO_R) - 2;
     const place = (dot: Element, at: number) => {
       const q = P(at + turn);
-      dot.setAttribute('cx', f(q.x));
-      dot.setAttribute('cy', f(q.y));
-      (dot as SVGElement).style.visibility = inside(at) ? 'hidden' : '';
+      put(dot, 'cx', f(q.x));
+      put(dot, 'cy', f(q.y));
+      putStyle(dot, 'visibility', inside(at) ? 'hidden' : 'visible');
     };
     place(tokenHead, travel);
     trail.forEach((dot, k) => place(dot, travel - (3 - k) * 3.2));
-    (token as SVGElement).style.display = still ? 'none' : '';
+    putStyle(token, 'display', still ? 'none' : 'inline');
   }
 
   // ── Pointing at a step or the enzyme says what it is, in the middle ──
@@ -381,6 +402,7 @@ function mountCycle(art: HTMLElement): () => void {
     const step = STEPS.find((s) => s.name === what);
     const [title, about] = what === 'enzyme' ? [ENZYME.name, ENZYME.about] : step ? [step.name, step.about] : ['The lab cycle', ''];
     centerText.style.opacity = '0';
+    wake();
     window.clearTimeout(swap);
     swap = window.setTimeout(() => {
       const b = document.createElement('b');
@@ -422,6 +444,7 @@ function mountCycle(art: HTMLElement): () => void {
     show(null);
     drag = { last: angleOf(p) };
     art.classList.add('is-dragging');
+    wake();
   };
   const onMove = (e: PointerEvent) => {
     const p = svgPoint(e);
@@ -455,6 +478,13 @@ function mountCycle(art: HTMLElement): () => void {
     visible = true;
   const tick = (now: number) => {
     frame = 0;
+    // The dot and the dashes move slowly: 30 frames a second look the same and cost half. While the
+    // wheel is turned or springs back, or the drawing leans toward the pointer, every frame is drawn.
+    const moving = drag || turn !== 0 || Math.abs(aim.x - lean.x) + Math.abs(aim.y - lean.y) > 0.002;
+    if (!moving && last && now - last < 30) {
+      if (visible) frame = requestAnimationFrame(tick);
+      return;
+    }
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
     last = now;
     const still = reduced.matches;
@@ -468,17 +498,28 @@ function mountCycle(art: HTMLElement): () => void {
       if (Math.abs(turn) < 0.01 && Math.abs(spin) < 0.01) turn = spin = 0;
     }
     lean = { x: lean.x + (aim.x - lean.x) * 0.05, y: lean.y + (aim.y - lean.y) * 0.05 };
-    tilt.style.transform = still ? '' : `perspective(1100px) rotateX(${(-lean.y * 6).toFixed(2)}deg) rotateY(${(lean.x * 8).toFixed(2)}deg)`;
+    putStyle(
+      tilt,
+      'transform',
+      still ? 'none' : `perspective(1100px) rotateX(${(-lean.y * 6).toFixed(2)}deg) rotateY(${(lean.x * 8).toFixed(2)}deg)`,
+    );
     layout(now / 1000);
-    if (visible) frame = requestAnimationFrame(tick);
+    // With motion reduced, nothing moves once the wheel is back in place: stop until it is turned again.
+    const resting = still && !drag && turn === 0;
+    if (visible && !resting) frame = requestAnimationFrame(tick);
+  };
+  /** Start the loop again after it stopped (motion reduced and the wheel at rest). */
+  const wake = () => {
+    if (frame || !visible) return;
+    last = 0;
+    frame = requestAnimationFrame(tick);
   };
   const seen = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
-    if (visible && !frame) {
-      last = 0;
-      frame = requestAnimationFrame(tick);
-    }
+    wake();
   });
+  // Motion turned back on while the loop is stopped.
+  reduced.addEventListener('change', wake);
   seen.observe(art);
   layout(0);
   frame = requestAnimationFrame(tick);
@@ -487,6 +528,7 @@ function mountCycle(art: HTMLElement): () => void {
     cancelAnimationFrame(frame);
     window.clearTimeout(swap);
     seen.disconnect();
+    reduced.removeEventListener('change', wake);
     themes.disconnect();
     window.removeEventListener('pointermove', onPagePointer);
     art.removeEventListener('pointerdown', onDown);
