@@ -1153,7 +1153,7 @@
   height: 13px;
 }
 
-/* "Jump back in": cards with a band tinted by the entry's status, like page covers. */
+/* "Jump back in": cards whose icon takes the entry's status color; the rest of the card stays plain. */
 .gc-recent-cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1181,28 +1181,17 @@
   box-shadow: var(--shadow);
   transform: translateY(-2px);
 }
-.gc-recent-card-band {
-  position: relative;
-  height: 54px;
-  flex: none;
-  background:
-    radial-gradient(circle at 85% -20%, color-mix(in srgb, var(--card-tone) 30%, transparent), transparent 60%),
-    color-mix(in srgb, var(--card-tone) 13%, var(--panel));
-}
 .gc-recent-card-icon {
-  position: absolute;
-  left: 14px;
-  bottom: -14px;
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 30px;
   height: 30px;
   border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: color-mix(in srgb, var(--card-tone) 80%, var(--text));
-  box-shadow: var(--shadow-sm);
+  border: 1px solid color-mix(in srgb, var(--card-tone) 25%, var(--border));
+  background: color-mix(in srgb, var(--card-tone) 12%, var(--panel));
+  color: color-mix(in srgb, var(--card-tone) 85%, var(--text));
 }
 .gc-recent-card-icon svg {
   width: 16px;
@@ -1214,7 +1203,7 @@
   gap: 6px;
   flex: 1;
   min-width: 0;
-  padding: 24px 14px 12px;
+  padding: 16px 14px 12px;
 }
 .gc-recent-card-title {
   font-size: 14.5px;

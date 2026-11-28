@@ -238,16 +238,19 @@
     transform: none;
     box-shadow: none;
   }
-  .gc-recent-card-band {
-    height: auto;
-    background: none;
+  /* The icon beside the text, as in a list. */
+  .gc-recent-card-body {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 12px;
+    width: 100%;
+    padding: 0;
   }
   .gc-recent-card-icon {
-    position: static;
+    grid-row: 1 / span 3;
   }
-  .gc-recent-card-body {
-    gap: 4px;
-    padding: 0;
+  .gc-recent-card-body > :not(.gc-recent-card-icon) {
+    grid-column: 2;
   }
   .gc-recent-card-excerpt {
     -webkit-line-clamp: 1;

@@ -138,12 +138,10 @@ export function HomePage() {
                     style={{ '--card-tone': `var(--c-${st?.color ?? 'gray'})` } as CSSProperties}
                     onClick={() => navigate({ name: 'doc', path: d.path })}
                   >
-                    <span className="gc-recent-card-band">
+                    <span className="gc-recent-card-body">
                       <span className="gc-recent-card-icon">
                         <FlaskConical />
                       </span>
-                    </span>
-                    <span className="gc-recent-card-body">
                       <span className="gc-recent-card-title">{d.title}</span>
                       {own(d) && <span className="gc-recent-card-excerpt">{excerpt(own(d), 96)}</span>}
                       <span className="gc-recent-card-foot">
