@@ -31,6 +31,32 @@ const peerMessage = (present: boolean) => JSON.stringify({ relay: 'peer', presen
 /** A private calendar link: 128 random bits. */
 const FEED = /^\/cal\/([A-Za-z0-9_-]{22})\.ics$/;
 
+/** Security headers added to served HTML pages on assaycraftlab.com. */
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' blob: 'wasm-unsafe-eval'",
+  "worker-src 'self' blob:",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' https: blob: data: gcvault:",
+  "media-src 'self' blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' ws: wss: https://api.crossref.org https://eutils.ncbi.nlm.nih.gov",
+  "frame-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join('; ');
+
+function withSecurityHeaders(res: Response): Response {
+  const headers = new Headers(res.headers);
+  headers.set('x-content-type-options', 'nosniff');
+  headers.set('referrer-policy', 'same-origin');
+  headers.set('x-frame-options', 'SAMEORIGIN');
+  if ((headers.get('content-type') ?? '').toLowerCase().includes('text/html')) headers.set('content-security-policy', CSP);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -38,7 +64,7 @@ export default {
     if (feed) return env.FEEDS.get(env.FEEDS.idFromName(feed)).fetch(request);
     if (url.pathname === '/ical') return passCalendar(request);
     const room = ROOM.exec(url.pathname)?.[1];
-    if (!room) return env.ASSETS.fetch(request);
+    if (!room) return withSecurityHeaders(await env.ASSETS.fetch(request));
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
     return env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(request);
   },
@@ -49,6 +75,38 @@ const text = (body: string, status: number) => new Response(body, { status, head
 /** Largest calendar passed on, and largest private calendar kept. */
 const MAX_CALENDAR = 5 * 1024 * 1024;
 const MAX_FEED = 2 * 1024 * 1024;
+
+/** Refuse obvious loopback / link-local / private hosts before fetching. */
+function isBlockedHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::') return true;
+  if (/^(0\.|127\.|10\.|169\.254\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return true;
+  if (/^(fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|::ffff:)/i.test(h)) return true;
+  return false;
+}
+
+/** Read a stream up to `limit` bytes, returning null when the limit is exceeded. */
+async function readLimited(body: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array | null> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    throw err;
+  }
+  return concat(chunks, size);
+}
 
 /**
  * Another calendar (the lab's Google Calendar, say) for the app: browsers do not let a page read a
@@ -64,6 +122,7 @@ async function passCalendar(request: Request): Promise<Response> {
     return text('That is not a web address.', 400);
   }
   if (target.protocol !== 'https:' && target.protocol !== 'http:') return text('Calendar addresses start with https:// (or webcal://).', 400);
+  if (isBlockedHost(target.hostname)) return text('Calendars cannot be read from private or local addresses.', 403);
   let res: Response;
   try {
     res = await fetch(target.href, {
@@ -79,20 +138,19 @@ async function passCalendar(request: Request): Promise<Response> {
       res.status === 404 ? 'There is no calendar at that address (it may have been reset).' : `The calendar’s server said ${res.status}.`,
       502,
     );
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_CALENDAR) {
-      await reader.cancel();
-      return text('That calendar is too large (over 5 MB).', 413);
-    }
-    chunks.push(value);
+  const declared = Number(res.headers.get('content-length') ?? 0);
+  if (declared > MAX_CALENDAR) {
+    await res.body.cancel().catch(() => {});
+    return text('That calendar is too large (over 5 MB).', 413);
   }
-  const body = new TextDecoder().decode(concat(chunks, size));
+  let raw: Uint8Array | null;
+  try {
+    raw = await readLimited(res.body, MAX_CALENDAR);
+  } catch {
+    return text('The calendar’s server did not answer.', 504);
+  }
+  if (!raw) return text('That calendar is too large (over 5 MB).', 413);
+  const body = new TextDecoder().decode(raw);
   if (!/^\uFEFF?\s*BEGIN:VCALENDAR/i.test(body.slice(0, 512)))
     return text('That address does not give a calendar (iCal) file. In Google Calendar, use the “Secret address in iCal format”.', 422);
   return new Response(body, {
@@ -137,8 +195,6 @@ export class CalendarFeed extends DurableObject<Env> {
     }
     if (method !== 'PUT' && method !== 'DELETE')
       return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD, PUT, DELETE' } });
-    // The upload is read first, whatever the answer: a request's body cannot be read after it.
-    const body = method === 'PUT' ? await request.text() : '';
     const key = /^Bearer ([A-Za-z0-9_-]{22})$/.exec(request.headers.get('authorization') ?? '')?.[1];
     if (!key) return text('A key is needed to change this calendar.', 401);
     const hash = await sha256(key);
@@ -148,6 +204,11 @@ export class CalendarFeed extends DurableObject<Env> {
       await storage.deleteAll();
       return new Response(null, { status: 204 });
     }
+    const declared = Number(request.headers.get('content-length') ?? 0);
+    if (declared > MAX_FEED) return text('The calendar is too large (over 2 MB).', 413);
+    const raw = request.body ? await readLimited(request.body, MAX_FEED) : new Uint8Array(0);
+    if (!raw) return text('The calendar is too large (over 2 MB).', 413);
+    const body = new TextDecoder().decode(raw);
     if (body.length > MAX_FEED) return text('The calendar is too large (over 2 MB).', 413);
     if (!body.startsWith('BEGIN:VCALENDAR')) return text('That is not a calendar (iCal) file.', 422);
     const parts = Math.max(1, Math.ceil(body.length / PART));
@@ -177,10 +238,16 @@ export class PairingRoom extends DurableObject<Env> {
     if (!isRole(role)) return new Response('Say which device this is: ?as=computer or ?as=phone', { status: 400 });
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
-    for (const old of this.ctx.getWebSockets(role)) old.close(4000, 'Replaced by a newer connection');
+    for (const old of this.ctx.getWebSockets(role)) {
+      try {
+        old.close(4000, 'Replaced by a newer connection');
+      } catch {
+        /* already closed */
+      }
+    }
     this.ctx.acceptWebSocket(server, [role]);
-    const peers = this.ctx.getWebSockets(other(role));
-    server.send(peerMessage(peers.length > 0));
+    const peers = this.ctx.getWebSockets(other(role)).filter((s) => s.readyState === WebSocket.OPEN);
+    sendTo(server, peerMessage(peers.length > 0));
     for (const ws of peers) sendTo(ws, peerMessage(true));
     return new Response(null, { status: 101, webSocket: client });
   }

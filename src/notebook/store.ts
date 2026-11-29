@@ -57,6 +57,8 @@ export interface NotebookState {
   docKeys: Record<string, string>;
   route: Route;
   loading: boolean;
+  /** The notebook currently being opened (shown on Welcome with a Stop button if opening takes a moment). */
+  opening: { id?: string; name: string } | null;
   scanning: boolean;
   toasts: Toast[];
   theme: Theme;
@@ -135,6 +137,7 @@ export const useNotebook = create<NotebookState>(() => ({
   docKeys: {},
   route: { name: 'home' },
   loading: false,
+  opening: null,
   scanning: false,
   toasts: [],
   theme: initialTheme(),

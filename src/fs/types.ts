@@ -35,6 +35,8 @@ export interface Vault {
   exists(path: string): Promise<boolean>;
   /** Optional fast rename/move of a single file. */
   moveFile?(from: string, to: string): Promise<void>;
+  /** Release any open storage handle (e.g. IndexedDB connection) when closing the notebook. */
+  close?(): void;
 }
 
 export class VaultError extends Error {

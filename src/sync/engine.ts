@@ -199,6 +199,7 @@ export class SyncEngine {
   private theirsComplete = false;
   private reconciling = false;
   private incomingKnown: [string, Hash][] = [];
+  private pendingRmdir: string[] = [];
   private hashes: HashCache;
   private unsubscribe?: () => void;
   private progress: Progress = { phase: 'comparing', done: 0, total: 0 };
@@ -319,6 +320,9 @@ export class SyncEngine {
     const rmdirTheirs: string[] = [];
     const conflicts: [string, string][] = [];
     const final = new Map<string, Hash>();
+    // Safety net: if the follower reports an empty vault while the leader holds a real notebook,
+    // never delete anything on the leader — copy the notebook back to the follower instead.
+    const canDeleteMine = confirmed && !(F.size === 0 && (L.has('assaycraft.json') || L.size > 2));
     for (const path of new Set([...L.keys(), ...F.keys()])) {
       const l = L.get(path);
       const f = F.get(path);
@@ -326,7 +330,7 @@ export class SyncEngine {
       if (l === DIR || f === DIR) {
         // A folder: one both had and one side removed goes on the other too (if nothing is left in it).
         if (l === DIR && f === DIR) final.set(path, DIR);
-        else if (l === DIR && f === undefined) (confirmed && b === DIR ? rmdirMine : mkdirTheirs).push(path);
+        else if (l === DIR && f === undefined) (canDeleteMine && b === DIR ? rmdirMine : mkdirTheirs).push(path);
         else if (f === DIR && l === undefined) (b === DIR ? rmdirTheirs : mkdirMine).push(path);
         continue;
       }
@@ -336,7 +340,7 @@ export class SyncEngine {
         continue;
       }
       // Missing on the follower: deleted there, if the base can be trusted to say it had it.
-      if (f === undefined) (confirmed && b !== undefined && l === b ? delMine : push).push(path);
+      if (f === undefined) (canDeleteMine && b !== undefined && l === b ? delMine : push).push(path);
       else if (l === undefined) (b !== undefined && f === b ? delTheirs : pull).push(path);
       else if (f === b) push.push(path);
       else if (l === b) pull.push(path);
@@ -409,7 +413,11 @@ export class SyncEngine {
         if (h) final.set(path, h);
       }
       this.resend.clear();
-      for (const dir of rmdirMine) if (await this.emptyDir(dir)) await raw.remove(dir);
+      for (const dir of [...rmdirMine].sort((a, b) => b.length - a.length))
+        if (await this.emptyDir(dir)) {
+          await raw.remove(dir);
+          this.applied(dir);
+        }
       const list = parts([...final]);
       for (let i = 0; i < list.length; i++) await this.send({ t: 'known', entries: list[i] });
       await this.send({ t: 'synced' });
@@ -589,6 +597,12 @@ export class SyncEngine {
         this.incomingKnown.push(...(header.entries as [string, Hash][]));
         return;
       case 'synced':
+        for (const dir of [...new Set(this.pendingRmdir)].sort((a, b) => b.length - a.length))
+          if (await this.emptyDir(dir)) {
+            await this.o.vault.raw.remove(dir);
+            this.applied(dir);
+          }
+        this.pendingRmdir = [];
         this.known = new Map(this.incomingKnown);
         this.incomingKnown = [];
         // Everything the comparison sent came before this, and is written: say so.
@@ -614,11 +628,8 @@ export class SyncEngine {
       await raw.mkdir(dir);
       this.applied(dir);
     }
-    for (const dir of (header.rmdir as string[] | undefined) ?? [])
-      if (await this.emptyDir(dir)) {
-        await raw.remove(dir);
-        this.applied(dir);
-      }
+    // Deferred until `synced`: files inside these folders are deleted below (and across later plan parts).
+    for (const dir of (header.rmdir as string[] | undefined) ?? []) this.pendingRmdir.push(dir);
     for (const path of header.del as string[]) {
       // Only if it has not changed here since the list was made (if it has, the change is sent once live).
       if ((await this.hashes.of(raw, path)) === this.mine?.get(path) && !this.busy(path)) {
@@ -775,9 +786,10 @@ export class SyncEngine {
     this.known.delete(path);
     if (current === null) return;
     if (current === undefined) return this.have(path, null);
-    if (current !== header.base) {
-      // Changed here since: keep it, and give it back to the other device.
-      await this.sendChange(path);
+    const busy = this.busy(path);
+    if (busy || current !== header.base) {
+      // Changed here since (or being edited right now): keep it, and give it back to the other device.
+      if (!busy) await this.sendChange(path);
       return;
     }
     await raw.remove(path);

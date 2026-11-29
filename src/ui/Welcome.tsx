@@ -1,11 +1,41 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, ClipboardPaste, FileArchive, FolderOpen, Globe, HardDrive, Laptop, ScanLine, ShieldCheck, Trash2, X } from 'lucide-react';
+import {
+  ArrowRight,
+  ClipboardPaste,
+  FileArchive,
+  FolderOpen,
+  Globe,
+  HardDrive,
+  Laptop,
+  Loader2,
+  ScanLine,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { Logo } from './Sidebar';
 import { confirmDialog, promptDialog } from './overlay';
-import { createBrowserVault, forgetNotebook, listKnownNotebooks, pickFolderVault, reopenNotebook, type KnownNotebook } from '../fs/registry';
+import {
+  createBrowserVault,
+  forgetNotebook,
+  listKnownNotebooks,
+  pickFolderVault,
+  relinkFolderVault,
+  reopenNotebook,
+  type KnownNotebook,
+} from '../fs/registry';
 import { supportsFolderAccess } from '../fs/handleVault';
+import { isNotFound } from '../fs/types';
 import { IdbVault } from '../fs/idbVault';
-import { openFolderCopyNotebook, openNotebook, openZipNotebook } from '../notebook/actions';
+import {
+  beginOpening,
+  cancelOpenNotebook,
+  finishOpening,
+  isOpenCurrent,
+  openFolderCopyNotebook,
+  openNotebook,
+  openZipNotebook,
+} from '../notebook/actions';
 import { LAYOUT } from '../notebook/model';
 import { toast, useNotebook } from '../notebook/store';
 import { formatRelative } from '../lib/dates';
@@ -19,7 +49,10 @@ import { LabCycle } from './LabCycle';
 export function Welcome() {
   const [known, setKnown] = useState<KnownNotebook[] | null>(null);
   const [seed, setSeed] = useState(true);
+  const [folderError, setFolderError] = useState<{ id: string; kind: 'missing' | 'permission' } | null>(null);
+  const [showOpening, setShowOpening] = useState(false);
   const loading = useNotebook((s) => s.loading);
+  const opening = useNotebook((s) => s.opening);
   const canFolder = supportsFolderAccess();
   const touch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
   // On a phone or tablet, the notebook usually lives on a computer: offer only that, the rest on request.
@@ -31,6 +64,15 @@ export function Welcome() {
       .then(setKnown)
       .catch(() => setKnown([]));
   useEffect(refresh, []);
+
+  useEffect(() => {
+    if (!opening) {
+      setShowOpening(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowOpening(true), 250);
+    return () => clearTimeout(timer);
+  }, [opening]);
 
   const run = async (fn: () => Promise<void>) => {
     try {
@@ -96,12 +138,38 @@ export function Welcome() {
 
   const reopen = (nb: KnownNotebook) =>
     run(async () => {
-      const vault = await reopenNotebook(nb, true);
-      if (!vault) {
-        toast('Access to the folder was not granted.', 'error');
-        return;
+      setFolderError(null);
+      const gen = beginOpening({ id: nb.id, name: nb.name });
+      try {
+        const vault = await reopenNotebook(nb, true);
+        if (!isOpenCurrent(gen)) {
+          vault?.close?.();
+          return;
+        }
+        if (!vault) {
+          if (nb.kind === 'folder') setFolderError({ id: nb.id, kind: 'permission' });
+          else toast('Could not open the notebook.', 'error');
+          return;
+        }
+        await openNotebook(vault, { gen });
+      } catch (err) {
+        if (!isOpenCurrent(gen)) return;
+        if (nb.kind === 'folder' && isNotFound(err)) {
+          setFolderError({ id: nb.id, kind: 'missing' });
+          return;
+        }
+        throw err;
+      } finally {
+        finishOpening(gen);
       }
-      await openNotebook(vault);
+    });
+
+  const relink = (nb: KnownNotebook) =>
+    run(async () => {
+      const vault = await relinkFolderVault(nb);
+      setFolderError(null);
+      refresh();
+      await openNotebook(vault, { seed: false });
     });
 
   const remove = (nb: KnownNotebook) =>
@@ -117,6 +185,7 @@ export function Welcome() {
         await IdbVault.destroy(nb.id);
       }
       await forgetNotebook(nb.id);
+      if (folderError?.id === nb.id) setFolderError(null);
       refresh();
     });
 
@@ -165,23 +234,59 @@ export function Welcome() {
           <LabCycle />
         </section>
 
+        {showOpening && opening && (
+          <div className="gc-welcome-opening" role="status" aria-live="polite">
+            <Loader2 className="spin" />
+            <span>Opening “{opening.name}”…</span>
+            <button className="btn btn-sm" onClick={() => cancelOpenNotebook()}>
+              Stop
+            </button>
+          </div>
+        )}
+
         {known && known.length > 0 && (
           <section className="gc-welcome-recent">
             <h2>Recent notebooks</h2>
             {known.map((nb) => (
-              <div key={nb.id} className="gc-recent-row">
-                <button className="gc-recent-open" disabled={loading} onClick={() => void reopen(nb)}>
-                  {nb.kind === 'folder' ? <HardDrive /> : nb.link ? <Laptop /> : <Globe />}
-                  <span className="gc-recent-name">{nb.name}</span>
-                  <span className="muted gc-recent-kind">
-                    {nb.kind === 'folder' ? 'Folder on this computer' : nb.link ? `In sync with ${nb.link.computer}` : 'Browser storage'}
-                  </span>
-                  <span className="muted gc-recent-when">{formatRelative(nb.lastOpened)}</span>
-                  <ArrowRight className="gc-recent-arrow" />
-                </button>
-                <button className="icon-btn" title={nb.kind === 'browser' ? 'Delete notebook' : 'Remove from list'} onClick={() => void remove(nb)}>
-                  {nb.kind === 'browser' ? <Trash2 /> : <X />}
-                </button>
+              <div key={nb.id} className="gc-recent-item">
+                <div className="gc-recent-row">
+                  <button className="gc-recent-open" disabled={loading} onClick={() => void reopen(nb)}>
+                    {nb.kind === 'folder' ? <HardDrive /> : nb.link ? <Laptop /> : <Globe />}
+                    <span className="gc-recent-name">{nb.name}</span>
+                    <span className="muted gc-recent-kind">
+                      {nb.kind === 'folder' ? 'Folder on this computer' : nb.link ? `In sync with ${nb.link.computer}` : 'Browser storage'}
+                    </span>
+                    <span className="muted gc-recent-when">{formatRelative(nb.lastOpened)}</span>
+                    <ArrowRight className="gc-recent-arrow" />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    disabled={loading}
+                    title={nb.kind === 'browser' ? 'Delete notebook' : 'Remove from list'}
+                    onClick={() => void remove(nb)}
+                  >
+                    {nb.kind === 'browser' ? <Trash2 /> : <X />}
+                  </button>
+                </div>
+                {folderError?.id === nb.id && (
+                  <div className="gc-recent-error" role="alert">
+                    <p>
+                      {folderError.kind === 'missing'
+                        ? 'This folder could not be found — it may have been moved, renamed, or disconnected. Point Assaycraft to it again to keep your paired phones and calendar link.'
+                        : 'Your browser did not grant access to this folder. Check the site permissions in your browser’s address bar, or choose the folder again.'}
+                    </p>
+                    <div className="gc-recent-error-actions">
+                      {canFolder && (
+                        <button className="btn btn-sm btn-primary" disabled={loading} onClick={() => void relink(nb)}>
+                          <FolderOpen /> Find the folder…
+                        </button>
+                      )}
+                      <button className="btn btn-sm btn-ghost" onClick={() => setFolderError(null)}>
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </section>

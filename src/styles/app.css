@@ -1102,6 +1102,55 @@
 .gc-recent-arrow {
   color: var(--accent) !important;
 }
+.gc-welcome-opening {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.gc-welcome-opening svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--accent);
+}
+.gc-welcome-opening span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gc-recent-item {
+  margin-bottom: 6px;
+}
+.gc-recent-item .gc-recent-row {
+  margin-bottom: 0;
+}
+.gc-recent-error {
+  margin: 6px 38px 4px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-muted);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.gc-recent-error p {
+  margin: 0 0 10px;
+  line-height: 1.45;
+}
+.gc-recent-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 
 /* ───────── Home ───────── */
 

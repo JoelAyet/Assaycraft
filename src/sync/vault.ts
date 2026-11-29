@@ -68,4 +68,7 @@ export class SyncableVault implements Vault {
     await this.raw.mkdir(path);
     this.emit({ op: 'mkdir', path });
   }
+  close(): void {
+    this.raw.close?.();
+  }
 }
