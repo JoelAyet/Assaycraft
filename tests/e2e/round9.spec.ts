@@ -16,7 +16,7 @@ async function slash(page: Page, command: string, item: string) {
 
 test('labels and counters that said nothing are gone, except the date on Home', async ({ page }) => {
   await openFolderNotebook(page);
-  await expect(page.locator('.gc-home .gc-eyebrow')).toBeVisible();
+  await expect(page.locator('.gc-home .gc-home-date')).toBeVisible();
   await expect(page.locator('.gc-figures')).toHaveCount(0);
   for (const item of ['Protocols', 'Stocks', 'Literature', 'Templates', 'Notes']) {
     await page.locator('.gc-nav-item', { hasText: item }).click();

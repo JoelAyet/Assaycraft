@@ -156,11 +156,11 @@ test.describe('on a phone', () => {
 test('the examples are marked, plan nothing, and go in one go', async ({ page }) => {
   await openFolderNotebook(page);
   // Nothing to do yet: the example tasks have no due date, and the example entry is not a plan.
-  await expect(page.locator('.gc-home .gc-panel', { hasText: 'Next 7 days' })).toContainText('Nothing scheduled this week.');
+  await expect(page.locator('.gc-home .gc-panel', { hasText: 'This week' })).toContainText('Nothing scheduled this week.');
   await expect(page.locator('.gc-home .gc-lede')).toHaveCount(0);
-  // No work yet: one line where the activity graph will be.
+  // No work yet: the empty graph, and a line on what will fill it.
   await expect(page.locator('.gc-activity')).toHaveClass(/is-empty/);
-  await expect(page.locator('.gc-activity-grid')).toBeHidden();
+  await expect(page.locator('.gc-activity-grid')).toBeVisible();
   await expect(page.locator('.gc-activity-foot')).toContainText('No edits in the last 6 months yet');
   const task = await readFile(page, 'Boards/Lab tasks/T-0001 Order Q5 polymerase and dNTPs.md');
   expect(task).toContain('example: true');

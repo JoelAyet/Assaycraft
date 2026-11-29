@@ -52,7 +52,99 @@
 }
 
 .gc-sidebar-top {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   padding: 12px 10px 6px;
+}
+.gc-sidebar-top .gc-notebook-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ───────── Collapsed sidebar (computers only) ─────────
+ * A strip of icons in the page; pointed at, the whole sidebar opens over the page, and everything
+ * in it stays where it was, so nothing jumps. */
+.gc-collapse-btn {
+  opacity: 0;
+}
+.gc-sidebar:hover .gc-collapse-btn,
+.gc-sidebar.is-collapsed .gc-collapse-btn,
+.gc-collapse-btn:focus-visible {
+  opacity: 1;
+}
+.gc-sidebar-spacer {
+  flex: none;
+  width: 60px;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--border);
+}
+@media (min-width: 761px) {
+  .gc-sidebar.is-collapsed {
+    position: fixed;
+    z-index: 700;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 60px;
+    overflow: hidden;
+  }
+  .gc-sidebar.is-peek {
+    width: 264px;
+    border-right-color: var(--border-strong);
+    box-shadow:
+      1px 0 0 var(--border),
+      6px 0 28px rgba(0, 0, 0, 0.13);
+  }
+  :root[data-theme='dark'] .gc-sidebar.is-peek {
+    box-shadow:
+      1px 0 0 var(--border),
+      6px 0 28px rgba(0, 0, 0, 0.5);
+  }
+  /* Laid out at full width all the time, so opening only uncovers it. */
+  .gc-sidebar.is-collapsed > * {
+    flex-shrink: 0;
+    width: 264px;
+  }
+  .gc-sidebar.is-collapsed > .gc-search-btn,
+  .gc-sidebar.is-collapsed > .gc-new-btn {
+    width: 240px;
+  }
+  .gc-sidebar.is-rail .gc-sidebar-scroll {
+    overflow: hidden;
+  }
+  .gc-sidebar.is-rail :is(.gc-notebook-name, .gc-notebook-chevron, .gc-collapse-btn) {
+    visibility: hidden;
+  }
+  /* The rows keep their height; only the icon is left in them. */
+  .gc-sidebar.is-rail :is(.gc-nav-label, .gc-nav-count, .gc-nav-actions) {
+    display: none;
+  }
+  .gc-sidebar.is-rail :is(.gc-section-head, .gc-tree, .gc-sidebar-foot > *) {
+    visibility: hidden;
+  }
+  .gc-sidebar.is-rail .gc-nav-item {
+    width: 44px;
+  }
+  /* Search and New entry as round icon buttons. */
+  .gc-sidebar.is-rail > :is(.gc-search-btn, .gc-new-btn) {
+    width: 36px;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .gc-sidebar.is-rail > .gc-search-btn :is(span, kbd) {
+    display: none;
+  }
+  .gc-sidebar.is-rail > .gc-new-btn {
+    font-size: 0;
+  }
+}
+@media (max-width: 760px) {
+  .gc-sidebar-spacer,
+  .gc-collapse-btn {
+    display: none;
+  }
 }
 .gc-logo {
   /* The A of the bare mark: black on a light page, light on a dark one. */
@@ -527,21 +619,6 @@
 }
 .gc-head-crumbs {
   margin: 0 0 6px -6px;
-}
-.gc-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--accent-text);
-}
-.gc-eyebrow svg {
-  width: 14px;
-  height: 14px;
 }
 .gc-page-title {
   margin: 0;
@@ -1037,6 +1114,12 @@
   margin-bottom: 30px;
   flex-wrap: wrap;
 }
+/* Today's date under the greeting: a quiet line, not a label above it. */
+.gc-home-date {
+  margin: 8px 0 0;
+  font-size: 15px;
+  color: var(--text-3);
+}
 .gc-home-hero .gc-lede {
   margin-top: 12px;
 }
@@ -1049,6 +1132,8 @@
 }
 .gc-activity-grid {
   display: grid;
+  /* The day labels stay beside the squares when the graph has more room than it needs. */
+  justify-content: start;
   grid-template-columns: auto repeat(var(--weeks), var(--cell));
   grid-template-rows: auto repeat(7, var(--cell));
   gap: 3px;
@@ -1093,11 +1178,7 @@
   outline-offset: 1px;
 }
 /* Before any work: one line where the graph will be. */
-.gc-activity.is-empty {
-  align-self: flex-end;
-  max-width: 240px;
-}
-.gc-activity.is-empty .gc-activity-grid,
+/* No edits yet: the empty grid, and a word on what will fill it (the legend has nothing to explain). */
 .gc-activity.is-empty .gc-activity-legend {
   display: none;
 }
@@ -1119,9 +1200,6 @@
   --cell: 9px;
 }
 
-.gc-home-section {
-  margin-bottom: 40px;
-}
 .gc-section-title {
   display: flex;
   align-items: baseline;
@@ -1153,131 +1231,186 @@
   height: 13px;
 }
 
-/* "Jump back in": cards with a band tinted by the entry's status, like page covers. */
-.gc-recent-cards {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+/* Home: tiles of different sizes that fill the width. Each tile's icon takes the entry's status color. */
+.gc-home-inner {
+  --frame: 1240px;
 }
-.gc-recent-card {
+.gc-home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-self: flex-end;
+}
+.gc-home-bento {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 40px;
+}
+.gc-home-tile {
   display: flex;
   flex-direction: column;
-  min-height: 196px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--panel);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
-  cursor: pointer;
-  text-align: left;
-  transition:
-    box-shadow 0.15s,
-    border-color 0.15s,
-    transform 0.15s;
+  padding: 10px 12px 14px;
 }
-.gc-recent-card:hover {
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow);
-  transform: translateY(-2px);
+.gc-home-tile > .empty-state {
+  flex: 1;
 }
-.gc-recent-card-band {
-  position: relative;
-  height: 54px;
-  flex: none;
-  background:
-    radial-gradient(circle at 85% -20%, color-mix(in srgb, var(--card-tone) 30%, transparent), transparent 60%),
-    color-mix(in srgb, var(--card-tone) 13%, var(--panel));
+.gc-home-continue,
+.gc-home-protocols {
+  grid-column: span 7;
 }
-.gc-recent-card-icon {
-  position: absolute;
-  left: 14px;
-  bottom: -14px;
+.gc-home-week,
+.gc-home-activity {
+  grid-column: span 5;
+}
+.gc-home-templates {
+  grid-column: 1 / -1;
+}
+/* Narrower: the week and the activity side by side under the entries; on a phone, one column. */
+@container (max-width: 1000px) {
+  .gc-home-continue,
+  .gc-home-protocols {
+    grid-column: 1 / -1;
+  }
+  .gc-home-week,
+  .gc-home-activity {
+    grid-column: span 6;
+  }
+}
+@container (max-width: 760px) {
+  .gc-home-tile {
+    grid-column: 1 / -1;
+  }
+}
+.gc-home-icon {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 30px;
   height: 30px;
   border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: color-mix(in srgb, var(--card-tone) 80%, var(--text));
-  box-shadow: var(--shadow-sm);
+  border: 1px solid color-mix(in srgb, var(--card-tone) 25%, var(--border));
+  background: color-mix(in srgb, var(--card-tone) 12%, var(--panel));
+  color: color-mix(in srgb, var(--card-tone) 85%, var(--text));
 }
-.gc-recent-card-icon svg {
+.gc-home-icon svg {
   width: 16px;
   height: 16px;
 }
-.gc-recent-card-body {
+/* The latest entry, large. */
+.gc-home-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin: 2px 8px 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.gc-home-lead:hover {
+  border-color: var(--border-strong);
+}
+.gc-home-lead-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  flex: 1;
+  gap: 4px;
   min-width: 0;
-  padding: 24px 14px 12px;
 }
-.gc-recent-card-title {
-  font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.35;
-  overflow: hidden;
+.gc-home-lead-title {
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: var(--display-weight);
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.gc-home-lead-excerpt {
+  margin-bottom: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-}
-.gc-recent-card-excerpt {
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--text-3);
   overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
-.gc-recent-card-foot {
+.gc-home-lead-foot {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 4px 6px;
-  min-width: 0;
-  margin-top: auto;
-  padding-top: 6px;
+  align-items: center;
+  gap: 6px;
 }
-.gc-recent-card-foot .pill,
-.gc-recent-card-foot .id-chip {
-  flex: none;
-}
-.gc-recent-card-when {
-  margin-left: auto;
-  font-size: 11.5px;
+.gc-home-when {
+  margin-left: 4px;
+  font-size: 12px;
   color: var(--text-3);
+}
+/* The next entries, as rows. */
+.gc-home-row {
+  gap: 12px;
+  padding: 8px 10px;
+}
+.gc-home-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.gc-home-row-text .gc-list-title {
+  font-weight: 560;
+}
+.gc-home-row-excerpt {
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--text-3);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gc-recent-card.is-new {
-  align-items: center;
-  justify-content: center;
-  flex-direction: row;
-  gap: 6px;
-  border-style: dashed;
-  background: transparent;
-  box-shadow: none;
+.gc-home-hint {
+  margin: 0;
+  padding: 2px 18px;
+  font-size: 13px;
   color: var(--text-3);
-  font-size: 13.5px;
 }
-.gc-recent-card.is-new svg {
-  width: 16px;
-  height: 16px;
+/* Activity: the graph, then what the notebook holds. */
+.gc-home-activity .gc-activity {
+  padding: 2px 12px 0;
+  overflow-x: auto;
 }
-.gc-home-empty {
-  border: 1px dashed var(--border-strong);
-  border-radius: 14px;
+.gc-home-stats {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+  padding: 12px 4px 0;
 }
-
-.gc-home-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  margin-bottom: 40px;
+.gc-home-stats button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+.gc-home-stats button:hover {
+  background: var(--bg-hover);
+}
+.gc-home-stats b {
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: var(--display-weight);
+  line-height: 1.2;
+}
+.gc-home-stats span {
+  font-size: 12px;
+  color: var(--text-3);
 }
 .gc-panel {
   border: 1px solid var(--border);
@@ -1350,70 +1483,59 @@
   flex: none;
 }
 
-.gc-template-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 14px;
-}
-.gc-template-card {
+/* Home: templates as one row of chips. */
+.gc-template-chips {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-  padding: 16px;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 8px 0;
+}
+.gc-template-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px 0 8px;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 10px;
   background: var(--panel);
-  box-shadow: var(--shadow-sm);
+  font-size: 13.5px;
+  font-weight: 540;
   cursor: pointer;
-  text-align: left;
-  transition:
-    box-shadow 0.15s,
-    border-color 0.15s,
-    transform 0.15s;
+  transition: border-color 0.15s;
 }
-.gc-template-card:hover {
+.gc-template-chip:hover {
   border-color: var(--border-strong);
-  box-shadow: var(--shadow);
-  transform: translateY(-1px);
 }
-.gc-template-card-icon {
-  box-sizing: content-box;
-  width: 16px;
-  height: 16px;
-  padding: 7px;
-  margin-bottom: 6px;
-  border-radius: 9px;
+.gc-template-chip-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   color: var(--accent-text);
   background: var(--accent-soft);
 }
-.gc-template-card strong {
-  font-family: var(--display);
-  font-size: 18px;
-  font-weight: var(--display-weight);
-  letter-spacing: -0.01em;
-  line-height: 1.25;
+.gc-template-chip-icon svg {
+  width: 14px;
+  height: 14px;
 }
-.gc-template-card small {
-  color: var(--text-3);
-  font-size: 12.5px;
-  line-height: 1.4;
-}
-.gc-template-card.is-new {
+.gc-template-chip.is-blank {
+  padding-left: 12px;
+  color: var(--text-2);
   border-style: dashed;
-  background: transparent;
-  box-shadow: none;
 }
-.gc-template-card.is-new .gc-template-card-icon {
-  color: var(--text-3);
-  background: var(--bg-muted);
+.gc-template-chip.is-blank svg {
+  width: 15px;
+  height: 15px;
 }
 .gc-template-uses {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  font-size: 12px;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--text-3);
 }
 .gc-template-uses svg {
@@ -2450,6 +2572,20 @@
 .gc-pal-input input:focus-visible {
   box-shadow: none;
 }
+.gc-pal-esc {
+  display: inline-flex;
+  flex: none;
+  padding: 4px;
+  margin: -4px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  cursor: pointer;
+}
+.gc-pal-esc:hover kbd {
+  color: var(--text);
+  border-color: var(--text-3);
+}
 .gc-pal-input input {
   flex: 1;
   border: none;
@@ -2516,7 +2652,6 @@
   .gc-sidebar {
     width: 220px;
   }
-  .gc-home-grid,
   .gc-welcome-options,
   .gc-welcome-hero,
   .gc-explainer,
@@ -2525,9 +2660,6 @@
   .gc-list-cols,
   .gc-form-grid {
     grid-template-columns: 1fr;
-  }
-  .gc-recent-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .gc-cycle {
     max-width: 460px;

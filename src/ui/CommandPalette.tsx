@@ -302,7 +302,10 @@ function Palette({ close }: { close: () => void }) {
               } else if (e.key === 'Escape') close();
             }}
           />
-          <kbd>Esc</kbd>
+          {/* Also a button: clicking it closes the search, as Esc does. */}
+          <button type="button" className="gc-pal-esc" aria-label="Close search" title="Close search (Esc)" onClick={close}>
+            <kbd>Esc</kbd>
+          </button>
         </div>
         <div className="gc-pal-list" ref={listRef}>
           {results.length === 0 && <div className="gc-pal-empty">No results for “{q}”</div>}

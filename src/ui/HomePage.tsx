@@ -104,80 +104,115 @@ export function HomePage() {
       <div className="gc-page-inner gc-home-inner">
         <header className="gc-home-hero">
           <div>
-            <div className="gc-eyebrow">{longDate()}</div>
             <h1 className="gc-page-title">{greeting(config.author)}</h1>
+            <p className="gc-home-date">{longDate()}</p>
             {lede && <p className="gc-lede">{lede}</p>}
           </div>
-          <ActivityGraph />
+          <div className="gc-home-actions">
+            {boards[0] && (
+              <button className="btn" onClick={() => void createCard(dirname(boards[0].path), { open: true })}>
+                <ListTodo /> New task
+              </button>
+            )}
+            <button className="btn btn-primary" onClick={() => openNewEntryDialog({})}>
+              <Plus /> New entry
+            </button>
+          </div>
         </header>
 
-        <section className="gc-home-section">
-          <header className="gc-section-title">
-            <h2>Jump back in</h2>
-            <button className="btn btn-ghost btn-sm" onClick={() => navigate({ name: 'folder', path: LAYOUT.projects })}>
-              All entries <ArrowRight />
-            </button>
-          </header>
-          {recent.length === 0 ? (
-            <div className="empty-state gc-home-empty">
-              <FlaskConical />
-              <h3>No entries yet</h3>
-              <p>Create your first entry, blank or from a template.</p>
-              <button className="btn btn-primary" onClick={() => openNewEntryDialog({})}>
-                <FilePlus2 /> New entry
+        {/* Tiles of different sizes that fill the width: the latest entry large, the week and the activity beside it. */}
+        <div className="gc-home-bento">
+          <section className="gc-panel gc-home-tile gc-home-continue">
+            <header className="gc-panel-head">
+              <h2>Continue</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => navigate({ name: 'folder', path: LAYOUT.projects })}>
+                All entries <ArrowRight />
               </button>
-            </div>
-          ) : (
-            <div className="gc-recent-cards">
-              {recent.map((d) => {
-                const st = statusOf(config.entryStatuses, d.status);
-                return (
-                  <button
-                    key={d.path}
-                    className="gc-recent-card"
-                    style={{ '--card-tone': `var(--c-${st?.color ?? 'gray'})` } as CSSProperties}
-                    onClick={() => navigate({ name: 'doc', path: d.path })}
-                  >
-                    <span className="gc-recent-card-band">
-                      <span className="gc-recent-card-icon">
+            </header>
+            {recent.length === 0 ? (
+              <div className="empty-state">
+                <FlaskConical />
+                <h3>No entries yet</h3>
+                <p>Create your first entry, blank or from a template.</p>
+                <button className="btn btn-primary" onClick={() => openNewEntryDialog({})}>
+                  <FilePlus2 /> New entry
+                </button>
+              </div>
+            ) : (
+              <>
+                {recent.slice(0, 1).map((d) => {
+                  const st = statusOf(config.entryStatuses, d.status);
+                  return (
+                    <button
+                      key={d.path}
+                      className="gc-home-lead"
+                      style={{ '--card-tone': `var(--c-${st?.color ?? 'gray'})` } as CSSProperties}
+                      onClick={() => navigate({ name: 'doc', path: d.path })}
+                    >
+                      <span className="gc-home-icon">
                         <FlaskConical />
                       </span>
-                    </span>
-                    <span className="gc-recent-card-body">
-                      <span className="gc-recent-card-title">{d.title}</span>
-                      {own(d) && <span className="gc-recent-card-excerpt">{excerpt(own(d), 96)}</span>}
-                      <span className="gc-recent-card-foot">
-                        <span className="id-chip">{d.id}</span>
-                        <StatusPill status={st} />
-                        <span className="gc-recent-card-when">{formatRelative(d.modified)}</span>
+                      <span className="gc-home-lead-body">
+                        <span className="gc-home-lead-title">{d.title}</span>
+                        {own(d) && <span className="gc-home-lead-excerpt">{excerpt(own(d), 180)}</span>}
+                        <span className="gc-home-lead-foot">
+                          <span className="id-chip">{d.id}</span>
+                          <StatusPill status={st} />
+                          <span className="gc-home-when">edited {formatRelative(d.modified)}</span>
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        <div className="gc-home-grid">
-          <section className="gc-panel">
-            <header className="gc-panel-head">
-              <h2>Next 7 days</h2>
-              <span className="gc-panel-actions">
-                {boards[0] && (
-                  <button className="btn btn-ghost btn-sm" onClick={() => void createCard(dirname(boards[0].path), { open: true })}>
-                    <ListTodo /> New task
-                  </button>
+                    </button>
+                  );
+                })}
+                {recent.length > 1 ? (
+                  <ul className="gc-list">
+                    {recent.slice(1).map((d) => {
+                      const st = statusOf(config.entryStatuses, d.status);
+                      return (
+                        <li key={d.path}>
+                          <button
+                            className="gc-list-row gc-home-row"
+                            style={{ '--card-tone': `var(--c-${st?.color ?? 'gray'})` } as CSSProperties}
+                            onClick={() => navigate({ name: 'doc', path: d.path })}
+                          >
+                            <span className="gc-home-icon">
+                              <FlaskConical />
+                            </span>
+                            <span className="gc-home-row-text">
+                              <span className="gc-list-title">{d.title}</span>
+                              {own(d) && <span className="gc-home-row-excerpt">{excerpt(own(d), 90)}</span>}
+                            </span>
+                            <span className="id-chip">{d.id}</span>
+                            <StatusPill status={st} />
+                            <span className="gc-list-when">{formatRelative(d.modified)}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="gc-home-hint">Your next entries line up here.</p>
                 )}
-                <button className="btn btn-ghost btn-sm" onClick={() => navigate({ name: 'calendar' })}>
-                  Calendar <ArrowRight />
-                </button>
-              </span>
+              </>
+            )}
+          </section>
+
+          <section className="gc-panel gc-home-tile gc-home-week">
+            <header className="gc-panel-head">
+              <h2>This week</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => navigate({ name: 'calendar' })}>
+                Calendar <ArrowRight />
+              </button>
             </header>
             {upcoming.length === 0 && overdue.length === 0 ? (
               <div className="empty-state">
                 <CalendarDays />
                 <p>Nothing scheduled this week.</p>
+                {boards[0] && (
+                  <button className="btn btn-sm" onClick={() => void createCard(dirname(boards[0].path), { open: true })}>
+                    <ListTodo /> Plan a task
+                  </button>
+                )}
               </div>
             ) : (
               <ul className="gc-list">
@@ -211,7 +246,28 @@ export function HomePage() {
             )}
           </section>
 
-          <section className="gc-panel">
+          <section className="gc-panel gc-home-tile gc-home-activity">
+            <header className="gc-panel-head">
+              <h2>Activity</h2>
+            </header>
+            <ActivityGraph />
+            <div className="gc-home-stats">
+              <button onClick={() => navigate({ name: 'folder', path: LAYOUT.projects })}>
+                <b>{entries.length}</b>
+                <span>{entries.length === 1 ? 'entry' : 'entries'}</span>
+              </button>
+              <button onClick={() => navigate({ name: 'protocols' })}>
+                <b>{protocols.length}</b>
+                <span>{protocols.length === 1 ? 'protocol' : 'protocols'}</span>
+              </button>
+              <button onClick={() => navigate({ name: 'templates' })}>
+                <b>{templates.length}</b>
+                <span>{templates.length === 1 ? 'template' : 'templates'}</span>
+              </button>
+            </div>
+          </section>
+
+          <section className="gc-panel gc-home-tile gc-home-protocols">
             <header className="gc-panel-head">
               <h2>Protocols</h2>
               <button className="btn btn-ghost btn-sm" onClick={() => navigate({ name: 'protocols' })}>
@@ -249,35 +305,39 @@ export function HomePage() {
               </ul>
             )}
           </section>
-        </div>
 
-        <section className="gc-home-section">
-          <header className="gc-section-title">
-            <h2>Start from a template</h2>
-            <button className="btn btn-ghost btn-sm" onClick={() => navigate({ name: 'templates' })}>
-              {plural(templates.length, 'template')} · {plural(subtemplates, 'sub-template')} <ArrowRight />
-            </button>
-          </header>
-          <div className="gc-template-cards">
-            {templates.slice(0, 6).map((t) => (
-              <button key={t.path} className="gc-template-card" onClick={() => openNewEntryDialog({ templatePath: t.path })}>
-                <LayoutTemplate className="gc-template-card-icon" />
-                <strong>{t.title}</strong>
-                {t.description && <small>{t.description}</small>}
-                {(t.includes?.length ?? 0) > 0 && (
-                  <span className="gc-template-uses">
-                    <Blocks /> {plural(t.includes!.length, 'sub-template')}
-                  </span>
-                )}
+          <section className="gc-panel gc-home-tile gc-home-templates">
+            <header className="gc-panel-head">
+              <h2>Start from a template</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => navigate({ name: 'templates' })}>
+                {plural(templates.length, 'template')} · {plural(subtemplates, 'sub-template')} <ArrowRight />
               </button>
-            ))}
-            <button className="gc-template-card is-new" onClick={() => navigate({ name: 'templates' })}>
-              <Plus className="gc-template-card-icon" />
-              <strong>Manage templates</strong>
-              <small>Create templates and reusable sub-templates for the work you repeat.</small>
-            </button>
-          </div>
-        </section>
+            </header>
+            <div className="gc-template-chips">
+              {templates.slice(0, 8).map((t) => (
+                <button
+                  key={t.path}
+                  className="gc-template-chip"
+                  title={t.description || undefined}
+                  onClick={() => openNewEntryDialog({ templatePath: t.path })}
+                >
+                  <span className="gc-template-chip-icon">
+                    <LayoutTemplate />
+                  </span>
+                  {t.title}
+                  {(t.includes?.length ?? 0) > 0 && (
+                    <span className="gc-template-uses" title={plural(t.includes!.length, 'sub-template')}>
+                      <Blocks /> {t.includes!.length}
+                    </span>
+                  )}
+                </button>
+              ))}
+              <button className="gc-template-chip is-blank" onClick={() => openNewEntryDialog({})}>
+                <Plus /> Blank entry
+              </button>
+            </div>
+          </section>
+        </div>
 
         <footer className="gc-home-foot">
           <Logo size={18} />
