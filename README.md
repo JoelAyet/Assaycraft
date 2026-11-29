@@ -41,21 +41,23 @@ A local-first electronic lab notebook (ELN) that runs in your browser. **Every e
     - **Tasks** (e.g. "Lab tasks"): to-dos with a due date and a priority. They show on the calendar and in Home's next 7 days, and Home warns when one is overdue.
 - **Calendar**: month, week and agenda views. The week is laid out by the hour, with an all-day row on top: drag an experiment or a reminder to another hour or day, or into the all-day row to take its time away, stretch an experiment by its bottom edge to change how long it lasts, and click an empty hour to plan an entry then. Entries appear on their experiment date (including multi-day spans) and tasks on their due date. Reminders and planned flow steps show too; check reminders off from the calendar. Drag to reschedule, or click a day to plan an entry or a task. Color it by status or by project. The week starts on Monday or Sunday, as you choose in _Settings → Appearance_ (the activity graph on Home follows it too).
 - **Version history**: every entry, protocol, template and stock collection keeps its earlier versions. _⋯ → Version history_ shows them by day, with what changed word by word (and in the properties, such as the status), lets you compare any version with the current one and restore it. A restore can be undone, as the version it replaces is kept too.
-- **Search everything** with <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>K</kbd>, a home dashboard with a GitHub-style activity graph, a trash with undo, print to PDF, and export/import as a `.zip`.
+- **Home, in tiles**: _Continue_ shows the entry you last worked on, large, and the three before it; _This week_ what is planned; _Activity_ a GitHub-style graph of the days you worked and what the notebook holds; then your protocols, and the templates as one row to start from. _New entry_ and _New task_ sit by the greeting.
+- **Search everything** with <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>K</kbd> (<kbd>Esc</kbd>, or a click on it, closes it), a trash with undo, print to PDF, and export/import as a `.zip`.
+- **A sidebar that gets out of the way**: collapse it to a strip of icons with the button by the notebook's name (or <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>\</kbd>) and the page gets the room; point at the strip and the whole sidebar opens over the page until you move away.
 - **A clean, modern interface**: white and neutral greys with blue highlights, and page properties in the style of Notion. Choose light or dark, an accent color (blue, violet, green or graphite) and a sans or serif font in _Settings → Appearance_.
 - **Works on phones and tablets**: the sidebar becomes a menu, pages and dialogs use the whole screen, boards swipe column by column and the calendar opens as an agenda. Handy for reading a protocol at the bench.
 - **Calendar with times, and your other calendars**: give an experiment a start and end time; show the lab’s Google, Apple or Outlook calendar next to your experiments (read-only); and, if you turn it on, a private calendar link that Apple, Google or Outlook Calendar subscribe to, holding the planned experiments and tasks. [How it works](docs/GUIDE.md#calendar).
 - **Your phone at the bench, in sync** (_Connect a phone_ in the notebook menu): scan a QR code and the phone gets a copy of the notebook. While Assaycraft is open on both, what you write on one shows up on the other within a second or two; the phone keeps its copy and works offline, and the two catch up when they reconnect. Nothing is stored online: the devices connect directly when the network allows, or else through a relay that only passes end-to-end encrypted messages. [How it works](docs/GUIDE.md#your-phone-at-the-bench-connect-a-phone).
 
-|                                                                   |                                                                                      |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| ![Spreadsheet with formulas](docs/screenshots/table.png)          | ![SnapGene viewer](docs/screenshots/snapgene.png)                                    |
-| ![Sub-templates inside a template](docs/screenshots/template.png) | ![New entry from a template](docs/screenshots/new-entry.png)                         |
-| ![Kanban board](docs/screenshots/board.png)                       | ![Calendar](docs/screenshots/calendar.png)                                           |
-| ![Protocol library](docs/screenshots/protocols.png)               | ![A protocol with its history and where it is used](docs/screenshots/protocol.png)   |
-| ![Guided template creation](docs/screenshots/template-help.png)   | ![Home dashboard](docs/screenshots/home.png)                                         |
-| ![Welcome screen](docs/screenshots/welcome.png)                   | ![Dark mode](docs/screenshots/dark.png)                                              |
-| ![Importing a PDF protocol](docs/screenshots/pdf-import.png)      | ![The converted protocol next to the original PDF](docs/screenshots/pdf-compare.png) |
+|                                                                                                                       |                                                                                                              |
+| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| ![Spreadsheet with formulas](docs/screenshots/table.png)                                                              | ![SnapGene viewer](docs/screenshots/snapgene.png)                                                            |
+| ![Sub-templates inside a template](docs/screenshots/template.png)                                                     | ![New entry from a template](docs/screenshots/new-entry.png)                                                 |
+| ![Kanban board](docs/screenshots/board.png)                                                                           | ![Calendar](docs/screenshots/calendar.png)                                                                   |
+| ![Protocol library](docs/screenshots/protocols.png)                                                                   | ![A protocol with its history and where it is used](docs/screenshots/protocol.png)                           |
+| ![Guided template creation](docs/screenshots/template-help.png)                                                       | ![Home: the latest entry, this week, activity, protocols and templates, in tiles](docs/screenshots/home.png) |
+| ![Welcome screen: the lab cycle, with Assaycraft turning an experiment into a document](docs/screenshots/welcome.png) | ![Home in dark mode](docs/screenshots/dark.png)                                                              |
+| ![Importing a PDF protocol](docs/screenshots/pdf-import.png)                                                          | ![The converted protocol next to the original PDF](docs/screenshots/pdf-compare.png)                         |
 
 ![Stocks: a primer opened from an entry, with its sequence, Tm and where it is used](docs/screenshots/stocks.png)
 
@@ -67,7 +69,7 @@ A local-first electronic lab notebook (ELN) that runs in your browser. **Every e
 
 ![Version history: the changes of each editing session, word by word](docs/screenshots/history.png)
 
-![Assaycraft on a phone: home, a protocol and the menu](docs/screenshots/mobile.png)
+![Assaycraft on a phone: Home, a protocol and the menu](docs/screenshots/mobile.png)
 
 ## Getting started
 
