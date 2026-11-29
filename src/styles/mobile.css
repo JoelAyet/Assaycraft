@@ -208,55 +208,20 @@
   .gc-activity {
     --cell: 9px;
   }
-  .gc-recent-cards,
-  .gc-template-cards {
-    grid-template-columns: 1fr;
+  /* Home on a phone: the buttons are in the top bar; the latest entry as plain as the others. */
+  .gc-home-actions {
+    display: none;
   }
-  /* Recent entries as compact rows: more of them on one screen, no decorative band. */
-  .gc-recent-cards {
-    gap: 0;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--panel);
-    overflow: hidden;
+  .gc-home-lead {
+    margin: 2px 4px 6px;
+    padding: 12px;
   }
-  .gc-recent-card {
-    flex-direction: row;
-    align-items: flex-start;
-    gap: 12px;
-    min-height: 0;
-    padding: 12px 14px;
-    border: none;
-    border-top: 1px solid var(--border);
-    border-radius: 0;
-    box-shadow: none;
+  .gc-home-lead-title {
+    font-size: 17px;
   }
-  .gc-recent-card:first-child {
-    border-top: none;
-  }
-  .gc-recent-card:hover {
-    transform: none;
-    box-shadow: none;
-  }
-  /* The icon beside the text, as in a list. */
-  .gc-recent-card-body {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 4px 12px;
-    width: 100%;
-    padding: 0;
-  }
-  .gc-recent-card-icon {
-    grid-row: 1 / span 3;
-  }
-  .gc-recent-card-body > :not(.gc-recent-card-icon) {
-    grid-column: 2;
-  }
-  .gc-recent-card-excerpt {
-    -webkit-line-clamp: 1;
-  }
-  .gc-recent-card-foot {
-    padding-top: 2px;
+  .gc-home-row .id-chip,
+  .gc-home-row .pill {
+    display: none;
   }
   .gc-table-tools {
     flex-wrap: wrap;

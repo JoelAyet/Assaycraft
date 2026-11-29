@@ -1194,6 +1194,53 @@ for (const s of SETUPS) {
       expect(errors).toEqual([]);
     });
 
+    test('Home as tiles, the sidebar collapsed and opened by pointing, and the search with its Esc button pass the design checks', async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      const errors = trackErrors(page);
+      const problems: Record<string, unknown> = {};
+      const check = async (screen: string) => {
+        await page.waitForTimeout(250);
+        const found = faults(await page.evaluate(audit, s.phone));
+        if (found) problems[screen] = found;
+        await shot(page, s.name, screen);
+      };
+      await openFolderNotebook(page);
+      // A notebook in use: a few entries, so Home's tiles have something to show.
+      for (const title of ['Weekly progress', 'Second run', 'Plate layout review']) {
+        if (s.phone) await page.locator('.gc-nav-toggle').first().click();
+        await newBlankEntry(page, title);
+        await page.locator('.ProseMirror').click();
+        await page.keyboard.type(`Notes for ${title.toLowerCase()}: what was done and what comes next.`);
+        await waitForSave(page);
+      }
+      if (s.phone) await page.locator('.gc-nav-toggle').first().click();
+      await page.locator('.gc-nav-item', { hasText: 'Home' }).click();
+      await expect(page.locator('.gc-home-bento')).toBeVisible();
+      await check('Home as tiles');
+      if (!s.phone) {
+        await page.mouse.move(100, 300);
+        await page.getByRole('button', { name: 'Collapse the sidebar' }).click();
+        await page.mouse.move(s.w - 20, s.h - 20);
+        await expect(page.locator('.gc-sidebar')).toHaveClass(/is-rail/);
+        await check('Sidebar collapsed to icons');
+        await page.mouse.move(30, 300);
+        await expect(page.locator('.gc-sidebar')).toHaveClass(/is-peek/);
+        await check('Sidebar opened over the page');
+        await page.mouse.move(s.w - 20, s.h - 20);
+        await expect(page.locator('.gc-sidebar')).toHaveClass(/is-rail/);
+      }
+      await page.keyboard.press('ControlOrMeta+k');
+      await page.getByPlaceholder(/Search entries/).fill('run');
+      if (!s.phone) await page.getByRole('button', { name: 'Close search' }).hover();
+      await check('Search, its Esc button');
+      await page.getByRole('button', { name: 'Close search' }).click();
+      await expect(page.getByPlaceholder(/Search entries/)).toHaveCount(0);
+      expect(problems).toEqual({});
+      expect(errors).toEqual([]);
+    });
+
     test('connecting a phone: an expired code, pages kept twice, the latest edit kept, another tab, a link that does not work, no room left, an iPhone', async ({
       browser,
     }) => {

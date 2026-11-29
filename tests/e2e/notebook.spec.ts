@@ -82,7 +82,7 @@ test('a new folder notebook is seeded with templates and a task board', async ({
   expect(await listFiles(page, 'Protocols')).toHaveLength(3);
   expect(await listFiles(page, 'Templates/Sub-templates')).toContain('PCR (Q5).md');
   await expect(page.locator('.gc-nav-item', { hasText: 'Lab tasks' })).toBeVisible();
-  await expect(page.locator('.gc-template-card', { hasText: 'Molecular cloning' })).toBeVisible();
+  await expect(page.locator('.gc-template-chip', { hasText: 'Molecular cloning' })).toBeVisible();
 });
 
 test('the activity graph on Home marks the days you edit something', async ({ page }) => {
