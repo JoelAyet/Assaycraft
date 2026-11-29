@@ -34,9 +34,10 @@ test('every page that lists things has one title, in one place and one size, and
   expect(new Set(seen.map((s) => s.x)).size, JSON.stringify(seen)).toBe(1);
   expect(new Set(seen.map((s) => s.size)).size, JSON.stringify(seen)).toBe(1);
 
-  // Home: the sidebar's New entry is the only one.
+  // Home (in tiles, 29 November): one New entry in the page, by the greeting, beside New task.
   await page.locator('.gc-nav-item', { hasText: 'Home' }).click();
-  await expect(page.locator('.gc-main').getByRole('button', { name: /^New entry/ })).toHaveCount(0);
+  await expect(page.locator('.gc-main').getByRole('button', { name: /^New entry/ })).toHaveCount(1);
+  await expect(page.locator('.gc-home-actions').getByRole('button', { name: /^New entry/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
