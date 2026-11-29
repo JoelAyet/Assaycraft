@@ -147,12 +147,15 @@ class DualLink implements Link {
   useDirect(dc: RTCDataChannel) {
     this.dc = dc;
     dc.bufferedAmountLowThreshold = HIGH_WATER / 4;
-    this.chain = this.chain.then(async () => {
-      if (this.closed) return;
-      await this.relaySend(Kind.Switch);
-      this.out = 'direct';
-      this.onPath('direct');
-    });
+    this.chain = this.chain
+      .then(async () => {
+        if (this.closed || dc.readyState !== 'open') return;
+        await this.relaySend(Kind.Switch);
+        if (this.closed || dc.readyState !== 'open') return;
+        this.out = 'direct';
+        this.onPath('direct');
+      })
+      .catch(() => undefined);
   }
 
   close() {

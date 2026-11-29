@@ -67,6 +67,9 @@ describe('formula engine', () => {
     expect(calc('=COUNTIF(A1:A4,">=5")', cells)).toBe('2');
     expect(calc('=SUMIF(A1:A4,"<>5")', cells)).toBe('11');
     expect(calc('=COUNTIF(A1:A4,"x")', cells)).toBe('1');
+    expect(calc('=COUNTIF(A1:A2,"a*c")', [['abc'], ['aXXc']])).toBe('2');
+    expect(calc('=COUNTIF(A1:A2,"a?c")', [['abc'], ['abbc']])).toBe('1');
+    expect(calc('=COUNTIF(A1:A1,"a*a*a*a*a*a*a*a*a*a*b")', [['a'.repeat(40)]])).toBe('0');
     expect(calc('=IFERROR(1/0,"n/a")')).toBe('n/a');
     expect(calc('=AND(1,TRUE)')).toBe('TRUE');
     expect(calc('=OR(0,FALSE)')).toBe('FALSE');

@@ -27,7 +27,7 @@ import { useVaultBlob } from './useVaultBlob';
 import type { Vault } from '../fs/types';
 import { SequenceCard } from '../bio/SequenceCard';
 import { isSequenceFile } from '../bio/detect';
-import { extname, formatBytes, isRelativeFileLink, join, legacySpellings, resolveLink } from '../lib/path';
+import { extname, formatBytes, isRelativeFileLink, isWebLink, join, legacySpellings, resolveLink } from '../lib/path';
 import { MenuButton, type MenuItemSpec } from '../ui/overlay';
 import { navigate, toast, useNotebook } from '../notebook/store';
 import { parseMarkdown } from '../markdown/parse';
@@ -49,6 +49,30 @@ function useEditable(editor: NodeViewProps['editor']) {
 
 function vaultPathOf(folder: string, src: string): string | null {
   return src && isRelativeFileLink(src) ? resolveLink(folder, src) : null;
+}
+
+const safeRemote = (s: string) => /^https?:\/\//i.test(s.trim());
+const safeDataImg = (s: string) => /^data:image\/(png|jpe?g|gif|webp|avif|bmp);/i.test(s.trim());
+
+/** Strip unsafe URLs or active elements from generated sub-template preview HTML. */
+function sanitizePreviewHtml(raw: string): string {
+  if (typeof DOMParser === 'undefined') return '';
+  const doc = new DOMParser().parseFromString(raw, 'text/html');
+  for (const bad of Array.from(doc.body.querySelectorAll('script,iframe,object,embed,style,link,meta,base'))) bad.remove();
+  for (const el of Array.from(doc.body.querySelectorAll('*'))) {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith('on')) el.removeAttribute(attr.name);
+      else if (name === 'href') {
+        if (!isWebLink(attr.value)) el.removeAttribute(attr.name);
+        else {
+          el.setAttribute('target', '_blank');
+          el.setAttribute('rel', 'noopener noreferrer nofollow');
+        }
+      } else if (name === 'src' && !safeRemote(attr.value) && !safeDataImg(attr.value)) el.removeAttribute(attr.name);
+    }
+  }
+  return doc.body.innerHTML;
 }
 
 /**
@@ -150,26 +174,30 @@ export function ImageView({ node, updateAttributes, selected, editor, deleteNode
   const path = vaultPathOf(ctx.folder, src);
   const { blob, url, error } = useVaultBlob(ctx.vault, path);
   useRepairLink(ctx.vault, ctx.folder, src, !!error, (fixed) => updateAttributes({ src: fixed }));
-  const fileUrl = path ? url : src;
+  const fileUrl = path ? url : safeRemote(src) ? src : null;
+  const imgUrl = path ? url : safeRemote(src) || safeDataImg(src) ? src : null;
   const tiff = isTiffName(src);
   const [page, setPage] = useState(0);
   const preview = useTiffPreview(tiff ? blob : null, page);
   const heic = isHeicName(src);
   const heicPreview = useHeicPreview(heic ? blob : null);
-  const shownUrl = tiff ? preview.url : heic ? heicPreview.url : fileUrl;
+  const shownUrl = tiff ? preview.url : heic ? heicPreview.url : imgUrl;
   const marks = useMemo(() => normalizeAnnotations(node.attrs.marks), [node.attrs.marks]);
   const [aspect, setAspect] = useState(0);
   const [drawing, setDrawing] = useState(false);
   // Formats the browser can't draw (HEIC from a phone, an unusual TIFF): say so instead of showing a blank line.
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [shownUrl]);
-  const cannotShow = broken
-    ? 'This browser can’t show this kind of image.'
-    : tiff && preview.error
-      ? `Can’t preview this TIFF: ${preview.error}.`
-      : heic && heicPreview.error
-        ? `Can’t show this HEIC photo: ${heicPreview.error}.`
-        : null;
+  const cannotShow =
+    !path && !imgUrl
+      ? 'This image address cannot be opened.'
+      : broken
+        ? 'This browser can’t show this kind of image.'
+        : tiff && preview.error
+          ? `Can’t preview this TIFF: ${preview.error}.`
+          : heic && heicPreview.error
+            ? `Can’t show this HEIC photo: ${heicPreview.error}.`
+            : null;
   const width = (node.attrs.width as string | null) ?? null;
   const info = tiff ? preview.info : null;
   return (
@@ -211,8 +239,9 @@ export function ImageView({ node, updateAttributes, selected, editor, deleteNode
               onDoubleClick={() => {
                 if (drawing || !shownUrl) return;
                 // A picture made here (of a TIFF or HEIC) is safe to open; the notebook's own file is opened safely.
-                if (!path) window.open(shownUrl, '_blank', 'noopener');
-                else if ((tiff || heic) && shownUrl !== fileUrl) window.open(shownUrl, '_blank', 'noopener');
+                if (!path) {
+                  if (safeRemote(shownUrl)) window.open(shownUrl, '_blank', 'noopener,noreferrer');
+                } else if ((tiff || heic) && shownUrl !== fileUrl) window.open(shownUrl, '_blank', 'noopener');
                 else if (blob) void openFileSafely(blob, name);
               }}
             />
@@ -567,7 +596,7 @@ export function IncludeView({ node, selected, editor, deleteNode, getPos }: Node
     void readDoc(target.path).then(({ body }) => {
       if (cancelled) return;
       try {
-        setHtml(generateHTML(parseMarkdown(body).toJSON(), schemaExtensions()));
+        setHtml(sanitizePreviewHtml(generateHTML(parseMarkdown(body).toJSON(), schemaExtensions())));
       } catch {
         setHtml('');
       }

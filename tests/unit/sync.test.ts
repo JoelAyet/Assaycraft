@@ -528,4 +528,59 @@ describe('sync engine', () => {
     await Promise.all([leader.synced, follower.synced]);
     await vi.waitFor(() => expect(d.mobile.text('A.md')).toBe('a2 while comparing'));
   });
+
+  it('a non-empty folder deleted on the computer while apart is removed on the phone and does not come back', async () => {
+    const d = devices({
+      'assaycraft.json': '{"name":"Lab"}',
+      'Projects/Old/Sub/EXP-0001.md': 'old entry',
+      'Projects/Keep/EXP-0002.md': 'keep entry',
+    });
+    (await d.connect()).disconnect();
+    expect(d.mobile.dirs.has('Projects/Old')).toBe(true);
+    expect(d.mobile.dirs.has('Projects/Old/Sub')).toBe(true);
+    // Delete the non-empty folder on the computer while apart.
+    await d.computer.remove('Projects/Old');
+    (await d.connect()).disconnect();
+    expect(d.mobile.files.has('Projects/Old/Sub/EXP-0001.md')).toBe(false);
+    expect(d.mobile.dirs.has('Projects/Old/Sub')).toBe(false);
+    expect(d.mobile.dirs.has('Projects/Old')).toBe(false);
+    // Reconnect again: the deleted folder must not resurrect on the computer.
+    await d.connect();
+    expect(d.pc.dirs.has('Projects/Old')).toBe(false);
+    expect(d.mobile.dirs.has('Projects/Old')).toBe(false);
+    same(d);
+  });
+
+  it('a phone whose storage was cleared never wipes the computer notebook, even with a confirmed base', async () => {
+    const d = devices({
+      'assaycraft.json': '{"name":"Smith lab"}',
+      'Projects/EXP-0001.md': 'experiment 1',
+      'Projects/EXP-0002.md': 'experiment 2',
+    });
+    (await d.connect()).disconnect();
+    // Phone browser storage is cleared while apart: it reconnects completely empty.
+    d.mobile.files.clear();
+    d.mobile.dirs.clear();
+    await d.connect();
+    expect(d.pc.syncedFiles()).toEqual({
+      'assaycraft.json': '{"name":"Smith lab"}',
+      'Projects/EXP-0001.md': 'experiment 1',
+      'Projects/EXP-0002.md': 'experiment 2',
+    });
+    same(d);
+  });
+
+  it('a live delete of a page currently being edited does not delete it', async () => {
+    const d = devices({ 'Notes/Active.md': 'draft 1' });
+    await d.connect();
+    d.busy.add('computer:Notes/Active.md');
+    await d.phone.remove('Notes/Active.md');
+    await new Promise((r) => setTimeout(r, 80));
+    expect(d.pc.text('Notes/Active.md')).toBe('draft 1');
+    // Once the computer finishes saving, the phone receives the saved page back.
+    d.busy.clear();
+    await d.computer.write('Notes/Active.md', 'draft 2');
+    await vi.waitFor(() => expect(d.mobile.text('Notes/Active.md')).toBe('draft 2'));
+    same(d);
+  });
 });

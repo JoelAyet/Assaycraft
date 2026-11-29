@@ -217,15 +217,55 @@ async function supportsUnicodeNames(v: Vault): Promise<boolean> {
   return true;
 }
 
+let openGen = 0;
+
+/**
+ * Mark that a notebook is being opened (while checking folder permission or scanning).
+ * Returns a generation token; if `cancelOpenNotebook()` is called or another open starts,
+ * `isOpenCurrent(gen)` becomes false and the in-flight open stops before touching the store.
+ */
+export function beginOpening(info: { id?: string; name: string }): number {
+  const gen = ++openGen;
+  setState({ loading: true, opening: info });
+  return gen;
+}
+
+export function isOpenCurrent(gen: number): boolean {
+  return gen === openGen;
+}
+
+export function finishOpening(gen: number) {
+  if (gen === openGen) setState({ loading: false, opening: null });
+}
+
+/** Stop an in-progress open (e.g. a slow or hung folder on startup), unlocking the Welcome screen. */
+export function cancelOpenNotebook() {
+  openGen++;
+  setState({ loading: false, opening: null });
+}
+
 /** Open a notebook, creating it first in an empty folder. Resolves true when it was just created. */
-export async function openNotebook(opened: Vault, opts: { seed?: boolean } = {}): Promise<boolean> {
+export async function openNotebook(opened: Vault, opts: { seed?: boolean; gen?: number } = {}): Promise<boolean> {
   // Every change goes through this wrapper, so a connected phone or computer can be sent it.
   const v = opened instanceof SyncableVault ? opened : new SyncableVault(opened);
-  setState({ loading: true });
+  const gen = opts.gen ?? beginOpening({ id: v.id, name: v.name });
+  if (!isOpenCurrent(gen)) {
+    v.close();
+    return false;
+  }
+  setState({ loading: true, opening: { id: v.id, name: v.name } });
+  const aborted = () => {
+    if (isOpenCurrent(gen)) return false;
+    v.close();
+    return true;
+  };
   try {
     setAsciiFileNames(!(await supportsUnicodeNames(v)));
+    if (aborted()) return false;
     let config = await loadConfig(v);
+    if (aborted()) return false;
     await moveLegacyAppDir(v).catch((err) => console.warn('Could not move .labcraft to .assaycraft:', err));
+    if (aborted()) return false;
     const created = !config;
     if (!config) {
       config = defaultConfig(v.name);
@@ -243,15 +283,20 @@ export async function openNotebook(opened: Vault, opts: { seed?: boolean } = {})
         await v.mkdir(d);
       if (opts.seed !== false) await seedNotebook(v, config);
     }
+    if (aborted()) return false;
     const { docs, folders } = await scanVault(v, {});
+    if (aborted()) return false;
     await loadActivity(v);
+    if (aborted()) return false;
     const trash = await listTrash(v).catch(() => []);
-    setState({ vault: v, config, docs, folders, trash, docKeys: {}, loading: false, route: hashToRoute(location.hash) });
+    if (aborted()) return false;
+    setState({ vault: v, config, docs, folders, trash, docKeys: {}, loading: false, opening: null, route: hashToRoute(location.hash) });
     void startSync(v).catch((err) => console.warn('Could not start syncing with paired devices', err));
     void startFeed(v.id);
     return created;
   } catch (err) {
-    setState({ loading: false });
+    finishOpening(gen);
+    v.close();
     throw err;
   }
 }
@@ -267,16 +312,53 @@ export class UnsavedChangesError extends Error {
 /** Close the notebook (Switch notebook). Refuses while changes could not be saved, unless `discard` is set. */
 export async function closeNotebook(opts: { discard?: boolean } = {}) {
   if (!(await flushAllWrites()) && !opts.discard) throw new UnsavedChangesError();
+  openGen++;
+  for (const t of pending.values()) clearTimeout(t);
+  pending.clear();
   for (const r of retries.values()) clearTimeout(r.timer);
   retries.clear();
   failedWrites.clear();
   unsavedBodies.clear();
   metaDirty.clear();
+  openBodies.clear();
+  externalListeners.clear();
+  lastWritten.clear();
+  lastBodies.clear();
+  sessions.clear();
+  quietReloads.clear();
+  beforeDone.clear();
+  reserved.clear();
+  blankDrafts.clear();
+  freshTitles.clear();
+  renamedTo.clear();
+  warnedIds.clear();
+  clearTimeout(remoteRescan);
+  remoteRescan = undefined;
+  remotePaths.clear();
+  clearTimeout(conflictTimer);
+  conflictTimer = undefined;
+  conflicts.length = 0;
+  clearTimeout(resolvedTimer);
+  resolvedTimer = undefined;
+  resolvedNow.length = 0;
   stopSync();
   stopFeed();
   useResolvedPages.setState({ list: [] });
   await loadActivity(null);
-  setState({ vault: null, docs: {}, folders: [], route: { name: 'home' }, peek: null });
+  getState().vault?.close?.();
+  setState({
+    vault: null,
+    docs: {},
+    folders: [],
+    trash: [],
+    docKeys: {},
+    route: { name: 'home' },
+    peek: null,
+    peekSplit: null,
+    saveState: 'idle',
+    loading: false,
+    opening: null,
+  });
   history.replaceState(null, '', '#/');
 }
 
@@ -1613,7 +1695,13 @@ export function syncFileName(path: string): Promise<string> {
     if (basename(p) === wanted) return p;
     await flushWrite(p);
     const v = vault();
-    const target = await uniquePath(v, dirname(p), wanted);
+    // Case-only rename (e.g. "dna" -> "DNA"): on case-insensitive disks, uniquePath sees the file
+    // itself via exists() and appends " (2)". Check exact directory listing instead.
+    const sameFold = basename(p).toLowerCase() === wanted.toLowerCase();
+    const target =
+      sameFold && !(await v.list(dirname(p))).some((e) => e.name === wanted)
+        ? join(dirname(p), wanted)
+        : await uniquePath(v, dirname(p), wanted);
     if (target === p) return p;
     await serialized(p, () => moveFile(v, p, target));
     renamedTo.set(p, target);
@@ -1652,10 +1740,13 @@ export async function trashDoc(path: string, opts: { quiet?: boolean } = {}) {
   }
   const v = vault();
   const stamp = trashStamp();
-  const name = `${stamp} ${basename(path)}`;
+  let name = `${stamp} ${basename(path)}`;
+  for (let n = 2; await v.exists(join(TRASH_DIR, name)); n++) name = `${stamp} ${n} ${basename(path)}`;
   const att = attachmentsDir(path, meta.id);
-  const attName = `${stamp} ${meta.id || stem(path)} attachments`;
+  const attBase = `${meta.id || stem(path)} attachments`;
+  let attName = `${stamp} ${attBase}`;
   const hadAtt = await v.exists(att);
+  if (hadAtt) for (let n = 2; await v.exists(join(TRASH_DIR, attName)); n++) attName = `${stamp} ${n} ${attBase}`;
   // Where it came from is noted first, so the trash never lists it without knowing.
   const record: TrashRecord = {
     name,
@@ -1673,7 +1764,7 @@ export async function trashDoc(path: string, opts: { quiet?: boolean } = {}) {
   setState((s) => {
     const docs = { ...s.docs };
     delete docs[path];
-    return { docs, peek: s.peek === path ? null : s.peek };
+    return { docs, peek: s.peek === path ? null : s.peek, peekSplit: s.peekSplit === path ? null : s.peekSplit };
   });
   await loadTrash();
   const st = getState();
@@ -1753,11 +1844,34 @@ export async function renameFolder(path: string, name: string): Promise<string> 
   if (target === path) return path;
   if (await v.exists(target)) throw new Error(`A folder named “${name}” already exists`);
   if (!(await savedInside(path))) throw new Error(`The folder was not renamed. ${NOT_SAVED}`);
+  const remap = (p: string) => (p === path ? target : join(target, p.slice(path.length + 1)));
+  const movedDocs = Object.values(getState().docs)
+    .filter((d) => isInside(d.path, path))
+    .map((d) => ({ meta: d, from: d.path, to: remap(d.path) }));
   await moveDir(v, path, target);
+  for (const { meta, from, to } of movedDocs) {
+    if (!meta.id) await moveHistory(v, { path: from }, { path: to }).catch(() => undefined);
+    const session = sessions.get(from);
+    if (session) sessions.set(to, session);
+    sessions.delete(from);
+    renamedTo.set(from, to);
+    renamedTo.delete(to);
+    rekeyOpenDoc(from, to);
+  }
+  setState((s) => {
+    const docKeys = { ...s.docKeys };
+    for (const { from, to } of movedDocs) {
+      docKeys[to] = docKeys[from] ?? from;
+      delete docKeys[from];
+    }
+    const remapOpt = (p: string | null) => (p && isInside(p, path) ? remap(p) : p);
+    return { docKeys, peek: remapOpt(s.peek), peekSplit: remapOpt(s.peekSplit) };
+  });
   await rescan();
   const r = getState().route;
-  if (r.name === 'folder' && r.path === path) navigate({ name: 'folder', path: target }, { replace: true });
-  if (r.name === 'doc' && isInside(r.path, path)) navigate({ name: 'doc', path: join(target, r.path.slice(path.length + 1)) }, { replace: true });
+  if (r.name === 'folder' && isInside(r.path, path)) navigate({ name: 'folder', path: remap(r.path) }, { replace: true });
+  if (r.name === 'board' && isInside(r.path, path)) navigate({ name: 'board', path: remap(r.path) }, { replace: true });
+  if (r.name === 'doc' && isInside(r.path, path)) navigate({ name: 'doc', path: remap(r.path) }, { replace: true });
   return target;
 }
 
@@ -1767,14 +1881,20 @@ export async function trashFolder(path: string): Promise<boolean> {
     toast(`“${basename(path)}” was not moved to the trash. ${NOT_SAVED}`, 'error');
     return false;
   }
-  const name = `${trashStamp()} ${basename(path)}`;
+  const stamp = trashStamp();
+  let name = `${stamp} ${basename(path)}`;
+  for (let n = 2; await v.exists(join(TRASH_DIR, name)); n++) name = `${stamp} ${n} ${basename(path)}`;
   const board = isInside(path, LAYOUT.boards) ? getState().docs[join(path, LAYOUT.boardFile)] : undefined;
   const record: TrashRecord = { name, kind: 'folder', from: path, title: board?.title ?? basename(path), deleted: localIso() };
   await updateTrashIndex((items) => [...items, record]);
   await moveDir(v, path, join(TRASH_DIR, name));
+  setState((s) => ({
+    peek: s.peek && isInside(s.peek, path) ? null : s.peek,
+    peekSplit: s.peekSplit && isInside(s.peekSplit, path) ? null : s.peekSplit,
+  }));
   await rescan();
   const r = getState().route;
-  if ((r.name === 'folder' || r.name === 'doc') && isInside(r.path, path)) navigate({ name: 'home' }, { replace: true });
+  if ((r.name === 'folder' || r.name === 'board' || r.name === 'doc') && isInside(r.path, path)) navigate({ name: 'home' }, { replace: true });
   toast(`Moved ${board ? 'board' : 'folder'} “${record.title}” to the trash`, 'info', {
     label: 'Undo',
     run: () => void restoreFromTrash(record, { quiet: true }),

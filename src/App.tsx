@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { CircleAlert, CircleCheck, Info, X } from 'lucide-react';
 import { dismissToast, getState, navigate, setState, toast, useNotebook, type Accent, type PageFont, type Theme } from './notebook/store';
-import { flushAllWrites, hasPendingWrites, openNotebook, rescan } from './notebook/actions';
+import { beginOpening, finishOpening, flushAllWrites, hasPendingWrites, isOpenCurrent, openNotebook, rescan } from './notebook/actions';
 import { listKnownNotebooks, reopenNotebook } from './fs/registry';
 import { Sidebar } from './ui/Sidebar';
 import { Welcome } from './ui/Welcome';
@@ -167,13 +167,21 @@ function Shell() {
 
 /** Reopen the last notebook automatically when no permission prompt is needed. */
 async function autoOpen() {
+  let gen = 0;
   try {
     const [last] = await listKnownNotebooks();
     if (!last) return;
+    gen = beginOpening({ id: last.id, name: last.name });
     const vault = await reopenNotebook(last, false);
-    if (vault) await openNotebook(vault);
+    if (!vault || !isOpenCurrent(gen)) {
+      vault?.close?.();
+      return;
+    }
+    await openNotebook(vault, { gen });
   } catch (err) {
     console.warn('Auto-open failed', err);
+  } finally {
+    if (gen) finishOpening(gen);
   }
 }
 

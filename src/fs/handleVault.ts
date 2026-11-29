@@ -135,6 +135,7 @@ export class HandleVault implements Vault {
   }
 
   async moveFile(from: string, to: string): Promise<void> {
+    if (splitPath(from).join('/') === splitPath(to).join('/')) return;
     const src = await this.file(from);
     const parts = splitPath(to);
     const name = parts.pop()!;
@@ -148,6 +149,20 @@ export class HandleVault implements Vault {
       }
     }
     const blob = await src.getFile();
+    // On case-insensitive disks (macOS, Windows), a case-only rename resolves to the same file:
+    // writing to `to` and then removing `from` would delete it. Bounce through a temporary name.
+    const same = await destDir
+      .getFileHandle(name)
+      .then((existing) => src.isSameEntry(existing))
+      .catch(() => false);
+    if (same) {
+      const tmp = join(parts.join('/'), `.assaycraft-rename-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      await this.write(tmp, blob);
+      await this.remove(from);
+      await this.write(to, blob);
+      await this.remove(tmp).catch(() => undefined);
+      return;
+    }
     await this.write(to, blob);
     await this.remove(from);
   }

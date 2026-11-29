@@ -109,15 +109,25 @@ export async function pickFolderVault(): Promise<Vault> {
   const handle = await window.showDirectoryPicker({ id: 'genecraft-notebook', mode: 'readwrite' });
   if (!(await ensurePermission(handle, true))) throw new Error('Permission to edit the folder was not granted.');
   const known = await listKnownNotebooks();
-  let id = newId();
+  let existing: KnownNotebook | undefined;
   for (const nb of known) {
     if (nb.handle && (await nb.handle.isSameEntry(handle).catch(() => false))) {
-      id = nb.id;
+      existing = nb;
       break;
     }
   }
-  await saveKnownNotebook({ id, kind: 'folder', name: handle.name, lastOpened: Date.now(), handle });
+  const id = existing?.id ?? newId();
+  await saveKnownNotebook({ ...existing, id, kind: 'folder', name: handle.name, lastOpened: Date.now(), handle });
   return new HandleVault(handle, id, 'folder');
+}
+
+/** Point an existing known folder notebook at its moved folder, keeping its id, paired phones and calendar link. */
+export async function relinkFolderVault(nb: KnownNotebook): Promise<Vault> {
+  if (!window.showDirectoryPicker) throw new Error('This browser cannot open local folders. Use Chrome or Edge, or browser storage.');
+  const handle = await window.showDirectoryPicker({ id: 'genecraft-notebook', mode: 'readwrite' });
+  if (!(await ensurePermission(handle, true))) throw new Error('Permission to edit the folder was not granted.');
+  await saveKnownNotebook({ ...nb, kind: 'folder', name: handle.name, lastOpened: Date.now(), handle });
+  return new HandleVault(handle, nb.id, 'folder');
 }
 
 /**
@@ -153,6 +163,7 @@ export async function reopenNotebook(nb: KnownNotebook, request: boolean): Promi
   }
   if (!nb.handle) return null;
   if (!(await ensurePermission(nb.handle, request))) return null;
+  if (nb.handle.entries) await nb.handle.entries().next();
   await saveKnownNotebook({ ...nb, lastOpened: Date.now() });
   return new HandleVault(nb.handle, nb.id, 'folder');
 }

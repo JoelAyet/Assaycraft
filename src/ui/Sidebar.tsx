@@ -543,10 +543,13 @@ const readCollapsed = () => {
  */
 function useCollapsible(aside: RefObject<HTMLElement | null>) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
   const [peek, setPeek] = useState(false);
   const timer = useRef(0);
   const inside = useRef(false);
   const save = (next: boolean) => {
+    collapsedRef.current = next;
     setCollapsed(next);
     setPeek(false);
     try {
@@ -571,7 +574,7 @@ function useCollapsible(aside: RefObject<HTMLElement | null>) {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === '\\') {
         e.preventDefault();
-        save(!readCollapsed());
+        save(!collapsedRef.current);
       }
     };
     window.addEventListener('keydown', onKey);

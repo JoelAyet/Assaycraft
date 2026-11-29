@@ -433,6 +433,30 @@ function variance(xs: number[], sample: boolean) {
   return xs.reduce((a, x) => a + (x - m) ** 2, 0) / (sample ? n - 1 : n);
 }
 
+/** Linear-time case-insensitive wildcard match (`*` = any chars, `?` = one char), immune to regex backtracking. */
+function wildcardMatch(pattern: string, text: string): boolean {
+  const p = pattern.toLowerCase();
+  const s = text.toLowerCase();
+  let pi = 0;
+  let si = 0;
+  let star = -1;
+  let match = 0;
+  while (si < s.length) {
+    if (pi < p.length && (p[pi] === '?' || p[pi] === s[si])) {
+      pi++;
+      si++;
+    } else if (pi < p.length && p[pi] === '*') {
+      star = pi++;
+      match = si;
+    } else if (star >= 0) {
+      pi = star + 1;
+      si = ++match;
+    } else return false;
+  }
+  while (pi < p.length && p[pi] === '*') pi++;
+  return pi === p.length;
+}
+
 /** COUNTIF-style criteria: 5, ">5", "<=2.5", "<>0", "=abc", "abc", "a*" */
 function matcher(crit: Scalar): (v: Scalar) => boolean {
   if (crit instanceof FErr) throw crit;
@@ -441,16 +465,7 @@ function matcher(crit: Scalar): (v: Scalar) => boolean {
   const op = m[1] ?? '=';
   const target = parseLiteral(m[2]);
   if (typeof target === 'string' && (op === '=' || op === '<>') && /[*?]/.test(target)) {
-    const re = new RegExp(
-      '^' +
-        target
-          .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-          .replace(/\*/g, '.*')
-          .replace(/\?/g, '.') +
-        '$',
-      'i',
-    );
-    return (v) => !(v instanceof FErr) && re.test(formatValue(v)) === (op === '=');
+    return (v) => !(v instanceof FErr) && wildcardMatch(target, formatValue(v)) === (op === '=');
   }
   return (v) => {
     if (v instanceof FErr) return false;

@@ -198,10 +198,13 @@ export class IdbVault implements Vault {
   }
 
   async moveFile(from: string, to: string): Promise<void> {
-    const src = await this.file(splitPath(from).join('/'));
+    const fromPath = splitPath(from).join('/');
+    const toPath = splitPath(to).join('/');
+    if (fromPath === toPath) return;
+    const src = await this.file(fromPath);
     if (!src || src.kind !== 'file') throw new VaultError(`Not found: ${from}`, 'not-found');
     const data = src.data ?? '';
-    await this.write(to, data instanceof ArrayBuffer ? new Blob([data], { type: src.type ?? '' }) : data);
-    await this.remove(from);
+    await this.write(toPath, data instanceof ArrayBuffer ? new Blob([data], { type: src.type ?? '' }) : data);
+    await this.remove(fromPath);
   }
 }

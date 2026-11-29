@@ -307,8 +307,11 @@ function DocEditorInner({ path, meta, initialBody, readOnly, placeholder, compac
     if (editor && editor.isEditable === readOnly) editor.setEditable(!readOnly);
   }, [editor, readOnly]);
 
+  const bodyRegisteredRef = useRef(false);
   useEffect(() => {
     if (!editor) return;
+    const initial = bodyRegisteredRef.current ? undefined : loadedBody;
+    bodyRegisteredRef.current = true;
     return registerOpenDoc(
       path,
       () => serializeMarkdown(editor.state.doc),
@@ -320,7 +323,7 @@ function DocEditorInner({ path, meta, initialBody, readOnly, placeholder, compac
           if (!takeQuietReload(pathRef.current)) toast('Reloaded changes made outside Assaycraft');
         });
       },
-      loadedBody,
+      initial,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, path]);
