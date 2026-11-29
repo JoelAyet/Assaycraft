@@ -52,7 +52,95 @@
 }
 
 .gc-sidebar-top {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   padding: 12px 10px 6px;
+}
+.gc-sidebar-top .gc-notebook-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ───────── Collapsed sidebar (computers only) ─────────
+ * A strip of icons in the page; pointed at, the whole sidebar opens over the page, and everything
+ * in it stays where it was, so nothing jumps. */
+.gc-collapse-btn {
+  opacity: 0;
+}
+.gc-sidebar:hover .gc-collapse-btn,
+.gc-sidebar.is-collapsed .gc-collapse-btn,
+.gc-collapse-btn:focus-visible {
+  opacity: 1;
+}
+.gc-sidebar-spacer {
+  flex: none;
+  width: 60px;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--border);
+}
+@media (min-width: 761px) {
+  .gc-sidebar.is-collapsed {
+    position: fixed;
+    z-index: 700;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 60px;
+    overflow: hidden;
+  }
+  .gc-sidebar.is-peek {
+    width: 264px;
+    border-right-color: var(--border-strong);
+    box-shadow:
+      1px 0 0 var(--border),
+      6px 0 28px rgba(0, 0, 0, 0.13);
+  }
+  :root[data-theme='dark'] .gc-sidebar.is-peek {
+    box-shadow:
+      1px 0 0 var(--border),
+      6px 0 28px rgba(0, 0, 0, 0.5);
+  }
+  /* Laid out at full width all the time, so opening only uncovers it. */
+  .gc-sidebar.is-collapsed > * {
+    flex-shrink: 0;
+    width: 264px;
+  }
+  .gc-sidebar.is-collapsed > .gc-search-btn,
+  .gc-sidebar.is-collapsed > .gc-new-btn {
+    width: 240px;
+  }
+  .gc-sidebar.is-rail .gc-sidebar-scroll {
+    overflow: hidden;
+  }
+  .gc-sidebar.is-rail :is(.gc-notebook-name, .gc-notebook-chevron, .gc-collapse-btn, .gc-nav-label, .gc-nav-count, .gc-nav-actions) {
+    visibility: hidden;
+  }
+  .gc-sidebar.is-rail :is(.gc-section-head, .gc-tree, .gc-sidebar-foot > *) {
+    visibility: hidden;
+  }
+  .gc-sidebar.is-rail .gc-nav-item {
+    width: 44px;
+  }
+  /* Search and New entry as round icon buttons. */
+  .gc-sidebar.is-rail > :is(.gc-search-btn, .gc-new-btn) {
+    width: 36px;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .gc-sidebar.is-rail > .gc-search-btn :is(span, kbd) {
+    display: none;
+  }
+  .gc-sidebar.is-rail > .gc-new-btn {
+    font-size: 0;
+  }
+}
+@media (max-width: 760px) {
+  .gc-sidebar-spacer,
+  .gc-collapse-btn {
+    display: none;
+  }
 }
 .gc-logo {
   /* The A of the bare mark: black on a light page, light on a dark one. */
@@ -2429,6 +2517,20 @@
 }
 .gc-pal-input input:focus-visible {
   box-shadow: none;
+}
+.gc-pal-esc {
+  display: inline-flex;
+  flex: none;
+  padding: 4px;
+  margin: -4px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  cursor: pointer;
+}
+.gc-pal-esc:hover kbd {
+  color: var(--text);
+  border-color: var(--text-3);
 }
 .gc-pal-input input {
   flex: 1;

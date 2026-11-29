@@ -28,6 +28,12 @@ A guide to each part of Assaycraft, what it is for and how to use it. For the fi
 
 ## What's new
 
+**29 November 2026**
+
+- **A sidebar that gets out of the way**, on a computer. The button beside the notebook's name (or <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\\</kbd>) collapses the sidebar to a strip of icons, and the page gets the room. Point at the strip and the whole sidebar opens over the page, without moving it; move away and it closes. The same button keeps it open again, as before. Assaycraft remembers which you chose.
+- **The Esc in the search closes it** when clicked, as the key does.
+- **Home is quieter:** the date is a grey line under the greeting instead of blue capitals above it, and the recent entries keep their status color to their small icon instead of a band across the card. The welcome page's picture also asks much less of the computer while it waits.
+
 **22 November 2026**
 
 - **A new welcome page picture: the lab cycle**, drawn like the Krebs cycle. Idea, protocol, experiment, document, analysis and result go round, the app's tools are the enzymes on the arrows, and Assaycraft (the turning logo) is the one that turns an experiment into a document. Point at a step to see what it is; drag the circle round and let go, and it springs back. On a phone it is left out, so the ways in stay on the first screen.

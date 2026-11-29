@@ -1,4 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   BookMarked,
   BookOpen,
@@ -28,6 +39,8 @@ import {
   Moon,
   MoreHorizontal,
   NotebookPen,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
   Search,
@@ -63,6 +76,7 @@ import { Logo } from './Logo';
 import { MenuButton, openContextMenu, openDialog, promptDialog, confirmDialog, useSheetFocus, type MenuItemSpec } from './overlay';
 import { openNewBoardDialog } from './NewBoardDialog';
 import { startTour } from './Tour';
+import { tip } from './Tooltip';
 import { openNewEntryDialog } from './NewEntryDialog';
 import { MoveDialog } from './MoveDialog';
 import { basename, dirname, isInside } from '../lib/path';
@@ -513,6 +527,97 @@ function SyncIndicator() {
   );
 }
 
+const COLLAPSED_KEY = 'assaycraft:sidebar';
+const readCollapsed = () => {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === 'collapsed';
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The sidebar can be collapsed to a strip of icons (its button, or Ctrl/⌘+\), giving the page the
+ * room. Then, the mouse over the strip (or the keyboard in it) opens it over the page, without
+ * moving the page, until the mouse leaves. The same button keeps it open again, as before.
+ */
+function useCollapsible(aside: RefObject<HTMLElement | null>) {
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [peek, setPeek] = useState(false);
+  const timer = useRef(0);
+  const inside = useRef(false);
+  const save = (next: boolean) => {
+    setCollapsed(next);
+    setPeek(false);
+    try {
+      localStorage.setItem(COLLAPSED_KEY, next ? 'collapsed' : 'pinned');
+    } catch {
+      /* ignore */
+    }
+  };
+  // It closes once the mouse and the keyboard have both left, and no menu or dialog it opened is showing.
+  const settle = () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      const busy = document.querySelector('[role="menu"], [role="dialog"][aria-modal="true"]');
+      // Keyboard focus keeps it open; focus left by a click does not.
+      const focused = !!aside.current?.contains(document.activeElement) && !!document.activeElement?.matches(':focus-visible');
+      if (inside.current || focused) return;
+      if (busy) return settle();
+      setPeek(false);
+    }, 250);
+  };
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === '\\') {
+        e.preventDefault();
+        save(!readCollapsed());
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.clearTimeout(timer.current);
+    };
+  }, []);
+  const open = (delay: number) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setPeek(true), delay);
+  };
+  const handlers = collapsed
+    ? {
+        onPointerEnter: (e: PointerEvent) => {
+          if (e.pointerType !== 'mouse') return;
+          inside.current = true;
+          open(120);
+        },
+        onPointerLeave: (e: PointerEvent) => {
+          if (e.pointerType !== 'mouse') return;
+          inside.current = false;
+          settle();
+        },
+        onDragEnter: () => {
+          inside.current = true;
+          open(0);
+        },
+        onDragLeave: (e: DragEvent) => {
+          if (aside.current?.contains(e.relatedTarget as Node)) return;
+          inside.current = false;
+          settle();
+        },
+        onDrop: () => {
+          inside.current = false;
+          settle();
+        },
+        onFocus: (e: FocusEvent) => {
+          if ((e.target as Element).matches(':focus-visible')) open(0);
+        },
+        onBlur: () => settle(),
+      }
+    : {};
+  return { collapsed, peek: collapsed && peek, toggle: () => save(!collapsed), handlers };
+}
+
 export function Sidebar() {
   const vault = useNotebook((s) => s.vault)!;
   const syncRole = useSync((s) => s.role);
@@ -525,6 +630,7 @@ export function Sidebar() {
   const navOpen = useNotebook((s) => s.navOpen);
   const asideRef = useRef<HTMLElement>(null);
   useSheetFocus(asideRef, navOpen, () => setState({ navOpen: false }));
+  const { collapsed, peek, toggle: toggleCollapsed, handlers } = useCollapsible(asideRef);
   const trashCount = useNotebook((s) => s.trash.length);
   const [expanded, setExpanded] = useState<Set<string>>(loadExpanded);
 
@@ -613,148 +719,165 @@ export function Sidebar() {
   };
 
   return (
-    <aside
-      ref={asideRef}
-      className={`gc-sidebar ${navOpen ? 'is-open' : ''}`}
-      aria-label="Notebook"
-      // On a phone, open, it covers the page: a dialog, with focus in it until it closes.
-      role={navOpen ? 'dialog' : undefined}
-      aria-modal={navOpen || undefined}
-    >
-      <div className="gc-sidebar-top">
-        <MenuButton items={notebookMenu} className="gc-notebook-btn" label="Notebook menu" placement="bottom-start">
-          <Logo />
-          <span className="gc-notebook-name">{config.name || vault.name}</span>
-          <ChevronDown className="gc-notebook-chevron" />
-        </MenuButton>
-        <button className="icon-btn gc-nav-close" aria-label="Close the menu" onClick={() => setState({ navOpen: false })}>
-          <X />
-        </button>
-      </div>
-      <button className="gc-search-btn" onClick={() => setState({ paletteOpen: true, navOpen: false })}>
-        <Search />
-        <span>Search</span>
-        <kbd>Ctrl K</kbd>
-      </button>
-      <button
-        className="btn btn-primary btn-block gc-new-btn"
-        onClick={() => {
-          setState({ navOpen: false });
-          openNewEntryDialog({ folder: currentFolder });
-        }}
+    <>
+      {/* While collapsed, the strip's place in the page: the sidebar itself opens over the page. */}
+      {collapsed && <div className="gc-sidebar-spacer" aria-hidden="true" />}
+      <aside
+        ref={asideRef}
+        className={`gc-sidebar ${navOpen ? 'is-open' : ''} ${collapsed ? 'is-collapsed' : ''} ${collapsed && !peek ? 'is-rail' : ''} ${peek ? 'is-peek' : ''}`}
+        aria-label="Notebook"
+        // On a phone, open, it covers the page: a dialog, with focus in it until it closes.
+        role={navOpen ? 'dialog' : undefined}
+        aria-modal={navOpen || undefined}
+        {...handlers}
       >
-        <Plus /> New entry
-      </button>
-      <div className="gc-sidebar-scroll">
-        <nav className="gc-nav">
-          <NavItem icon={<Home />} label="Home" active={route.name === 'home'} onClick={() => navigate({ name: 'home' })} />
-          <NavItem icon={<CalendarDays />} label="Calendar" active={route.name === 'calendar'} onClick={() => navigate({ name: 'calendar' })} />
-          <NavItem
-            icon={<BookOpen />}
-            label="Protocols"
-            active={route.name === 'protocols' || (route.name === 'doc' && isInside(route.path, LAYOUT.protocols))}
-            onClick={() => navigate({ name: 'protocols' })}
-          />
-          <NavItem
-            icon={<TestTubes />}
-            label="Stocks"
-            active={route.name === 'stocks' || (route.name === 'doc' && isInside(route.path, LAYOUT.stocks))}
-            onClick={() => navigate({ name: 'stocks' })}
-          />
-          <NavItem
-            icon={<BookMarked />}
-            label="Literature"
-            active={route.name === 'literature' || (route.name === 'doc' && isInside(route.path, LAYOUT.literature))}
-            onClick={() => navigate({ name: 'literature' })}
-          />
-          <NavItem
-            icon={<LayoutTemplate />}
-            label="Templates"
-            active={route.name === 'templates' || (route.name === 'doc' && isInside(route.path, LAYOUT.templates))}
-            onClick={() => navigate({ name: 'templates' })}
-          />
-          <NavItem
-            icon={<NotebookPen />}
-            label="Notes"
-            active={route.name === 'notes' || (route.name === 'doc' && isInside(route.path, LAYOUT.notes))}
-            onClick={() => navigate({ name: 'notes' })}
-          />
-        </nav>
-        <Section title="Boards" addTitle="New board" onAdd={openNewBoardDialog}>
-          <NavItem
-            icon={<FlaskConical />}
-            label="Experiments"
-            title="All notebook entries by status"
-            active={route.name === 'board' && route.path === BUILTIN_EXPERIMENTS_BOARD}
-            onClick={() => navigate({ name: 'board', path: BUILTIN_EXPERIMENTS_BOARD })}
-          />
-          {boards.map((b) => (
-            <NavItem
-              key={b.path}
-              icon={<KanbanSquare />}
-              label={b.title}
-              count={cardsIn(b.path)}
-              active={route.name === 'board' && route.path === dirname(b.path)}
-              onClick={() => navigate({ name: 'board', path: dirname(b.path) })}
-            />
-          ))}
-        </Section>
-        <Section
-          title="Projects"
-          addTitle="New project folder"
-          onAdd={() =>
-            void promptDialog({ title: 'New project', label: 'Project name', placeholder: 'e.g. CRISPR screen' }).then(async (n) => {
-              if (!n) return;
-              const p = await createFolder(LAYOUT.projects, n);
-              toggle(p, true);
-              navigate({ name: 'folder', path: p });
-            })
-          }
-        >
-          <div className="gc-tree">
-            {tree.folders.map((f) => (
-              <TreeFolder key={f.path} node={f} depth={0} expanded={expanded} toggle={toggle} route={route} />
-            ))}
-            {tree.entries.map((d) => (
-              <TreeEntry key={d.path} doc={d} depth={-1} route={route} steps={tree.steps} />
-            ))}
-            {!tree.folders.length && !tree.entries.length && <div className="gc-tree-empty">No projects yet</div>}
-          </div>
-        </Section>
-        <nav className="gc-nav gc-nav-trash" aria-label="Trash">
-          <NavItem
-            icon={<Trash2 />}
-            label="Trash"
-            title="Deleted pages and folders, to restore. Drop a page here to delete it."
-            count={trashCount || undefined}
-            active={route.name === 'trash'}
-            onClick={() => navigate({ name: 'trash' })}
-            onDrop={(e) => {
-              const p = e.dataTransfer.getData(DOC_MIME);
-              if (p) void trashDoc(p);
-            }}
-          />
-        </nav>
-      </div>
-      <div className="gc-sidebar-foot">
-        <span
-          className="gc-storage"
-          title={
-            vault.kind === 'folder'
-              ? 'Entries are Markdown files in this folder on your computer'
-              : 'Entries are stored in this browser. Export a .zip to back them up.'
-          }
-        >
-          {vault.kind === 'folder' ? <HardDrive /> : <Globe />}
-          <span>{vault.kind === 'folder' ? vault.name : 'Browser storage'}</span>
-          {vault.kind === 'browser' && <CloudOff className="gc-storage-warn" />}
-        </span>
-        <SyncIndicator />
-        <SaveIndicator />
-        <button className="icon-btn icon-btn-sm" title={`Theme: ${theme} (click for ${nextTheme})`} onClick={() => setTheme(nextTheme)}>
-          {themeIcon}
+        <div className="gc-sidebar-top">
+          <MenuButton items={notebookMenu} className="gc-notebook-btn" label="Notebook menu" placement="bottom-start">
+            <Logo />
+            <span className="gc-notebook-name">{config.name || vault.name}</span>
+            <ChevronDown className="gc-notebook-chevron" />
+          </MenuButton>
+          <button
+            className="icon-btn gc-collapse-btn"
+            {...tip(
+              collapsed ? 'Keep the sidebar open' : 'Collapse the sidebar',
+              collapsed ? undefined : 'Only its icons; it opens when you point at it',
+              'Mod+\\',
+            )}
+            aria-pressed={collapsed}
+            onClick={toggleCollapsed}
+          >
+            {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+          </button>
+          <button className="icon-btn gc-nav-close" aria-label="Close the menu" onClick={() => setState({ navOpen: false })}>
+            <X />
+          </button>
+        </div>
+        <button className="gc-search-btn" onClick={() => setState({ paletteOpen: true, navOpen: false })}>
+          <Search />
+          <span>Search</span>
+          <kbd>Ctrl K</kbd>
         </button>
-      </div>
-    </aside>
+        <button
+          className="btn btn-primary btn-block gc-new-btn"
+          onClick={() => {
+            setState({ navOpen: false });
+            openNewEntryDialog({ folder: currentFolder });
+          }}
+        >
+          <Plus /> New entry
+        </button>
+        <div className="gc-sidebar-scroll">
+          <nav className="gc-nav">
+            <NavItem icon={<Home />} label="Home" active={route.name === 'home'} onClick={() => navigate({ name: 'home' })} />
+            <NavItem icon={<CalendarDays />} label="Calendar" active={route.name === 'calendar'} onClick={() => navigate({ name: 'calendar' })} />
+            <NavItem
+              icon={<BookOpen />}
+              label="Protocols"
+              active={route.name === 'protocols' || (route.name === 'doc' && isInside(route.path, LAYOUT.protocols))}
+              onClick={() => navigate({ name: 'protocols' })}
+            />
+            <NavItem
+              icon={<TestTubes />}
+              label="Stocks"
+              active={route.name === 'stocks' || (route.name === 'doc' && isInside(route.path, LAYOUT.stocks))}
+              onClick={() => navigate({ name: 'stocks' })}
+            />
+            <NavItem
+              icon={<BookMarked />}
+              label="Literature"
+              active={route.name === 'literature' || (route.name === 'doc' && isInside(route.path, LAYOUT.literature))}
+              onClick={() => navigate({ name: 'literature' })}
+            />
+            <NavItem
+              icon={<LayoutTemplate />}
+              label="Templates"
+              active={route.name === 'templates' || (route.name === 'doc' && isInside(route.path, LAYOUT.templates))}
+              onClick={() => navigate({ name: 'templates' })}
+            />
+            <NavItem
+              icon={<NotebookPen />}
+              label="Notes"
+              active={route.name === 'notes' || (route.name === 'doc' && isInside(route.path, LAYOUT.notes))}
+              onClick={() => navigate({ name: 'notes' })}
+            />
+          </nav>
+          <Section title="Boards" addTitle="New board" onAdd={openNewBoardDialog}>
+            <NavItem
+              icon={<FlaskConical />}
+              label="Experiments"
+              title="All notebook entries by status"
+              active={route.name === 'board' && route.path === BUILTIN_EXPERIMENTS_BOARD}
+              onClick={() => navigate({ name: 'board', path: BUILTIN_EXPERIMENTS_BOARD })}
+            />
+            {boards.map((b) => (
+              <NavItem
+                key={b.path}
+                icon={<KanbanSquare />}
+                label={b.title}
+                count={cardsIn(b.path)}
+                active={route.name === 'board' && route.path === dirname(b.path)}
+                onClick={() => navigate({ name: 'board', path: dirname(b.path) })}
+              />
+            ))}
+          </Section>
+          <Section
+            title="Projects"
+            addTitle="New project folder"
+            onAdd={() =>
+              void promptDialog({ title: 'New project', label: 'Project name', placeholder: 'e.g. CRISPR screen' }).then(async (n) => {
+                if (!n) return;
+                const p = await createFolder(LAYOUT.projects, n);
+                toggle(p, true);
+                navigate({ name: 'folder', path: p });
+              })
+            }
+          >
+            <div className="gc-tree">
+              {tree.folders.map((f) => (
+                <TreeFolder key={f.path} node={f} depth={0} expanded={expanded} toggle={toggle} route={route} />
+              ))}
+              {tree.entries.map((d) => (
+                <TreeEntry key={d.path} doc={d} depth={-1} route={route} steps={tree.steps} />
+              ))}
+              {!tree.folders.length && !tree.entries.length && <div className="gc-tree-empty">No projects yet</div>}
+            </div>
+          </Section>
+          <nav className="gc-nav gc-nav-trash" aria-label="Trash">
+            <NavItem
+              icon={<Trash2 />}
+              label="Trash"
+              title="Deleted pages and folders, to restore. Drop a page here to delete it."
+              count={trashCount || undefined}
+              active={route.name === 'trash'}
+              onClick={() => navigate({ name: 'trash' })}
+              onDrop={(e) => {
+                const p = e.dataTransfer.getData(DOC_MIME);
+                if (p) void trashDoc(p);
+              }}
+            />
+          </nav>
+        </div>
+        <div className="gc-sidebar-foot">
+          <span
+            className="gc-storage"
+            title={
+              vault.kind === 'folder'
+                ? 'Entries are Markdown files in this folder on your computer'
+                : 'Entries are stored in this browser. Export a .zip to back them up.'
+            }
+          >
+            {vault.kind === 'folder' ? <HardDrive /> : <Globe />}
+            <span>{vault.kind === 'folder' ? vault.name : 'Browser storage'}</span>
+            {vault.kind === 'browser' && <CloudOff className="gc-storage-warn" />}
+          </span>
+          <SyncIndicator />
+          <SaveIndicator />
+          <button className="icon-btn icon-btn-sm" title={`Theme: ${theme} (click for ${nextTheme})`} onClick={() => setTheme(nextTheme)}>
+            {themeIcon}
+          </button>
+        </div>
+      </aside>
+    </>
   );
 }
