@@ -528,21 +528,6 @@
 .gc-head-crumbs {
   margin: 0 0 6px -6px;
 }
-.gc-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--accent-text);
-}
-.gc-eyebrow svg {
-  width: 14px;
-  height: 14px;
-}
 .gc-page-title {
   margin: 0;
   font-family: var(--display);
@@ -1036,6 +1021,12 @@
   gap: 24px;
   margin-bottom: 30px;
   flex-wrap: wrap;
+}
+/* Today's date under the greeting: a quiet line, not a label above it. */
+.gc-home-date {
+  margin: 8px 0 0;
+  font-size: 15px;
+  color: var(--text-3);
 }
 .gc-home-hero .gc-lede {
   margin-top: 12px;

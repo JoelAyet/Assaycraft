@@ -104,8 +104,8 @@ export function HomePage() {
       <div className="gc-page-inner gc-home-inner">
         <header className="gc-home-hero">
           <div>
-            <div className="gc-eyebrow">{longDate()}</div>
             <h1 className="gc-page-title">{greeting(config.author)}</h1>
+            <p className="gc-home-date">{longDate()}</p>
             {lede && <p className="gc-lede">{lede}</p>}
           </div>
           <ActivityGraph />
