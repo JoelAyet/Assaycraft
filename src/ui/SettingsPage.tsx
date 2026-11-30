@@ -454,7 +454,7 @@ export function SettingsPage() {
                 A local-first electronic lab notebook. Entries, protocols, templates and boards are plain Markdown files in a folder you own.
               </p>
               <p className="gc-about-credit">
-                Created by <strong>{ABOUT.author}</strong> · {ABOUT.year} ·{' '}
+                Created by <strong>{ABOUT.author}</strong> · Logo by <strong>{ABOUT.logoBy}</strong> · {ABOUT.year} ·{' '}
                 <a href={ABOUT.url} target="_blank" rel="noreferrer">
                   {ABOUT.url.replace('https://', '')}
                 </a>

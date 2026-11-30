@@ -28,6 +28,12 @@ A guide to each part of Assaycraft, what it is for and how to use it. For the fi
 
 ## What's new
 
+**30 November 2026**
+
+- **Faster opening for existing notebooks.** Reopening a notebook now caches its document index locally, scans folders in parallel, loads secondary pages on demand, and avoids flashing the welcome screen while your last notebook opens. Works fully offline as before.
+- **Safer phone sync.** If a phone's browser storage is cleared or empty, reconnecting it can no longer delete files saved on your computer; deleting a non-empty folder propagates cleanly without leaving orphaned files behind.
+- **Relinking moved folders.** If a notebook folder is moved or renamed, click **Find the folder…** on the welcome screen to point Assaycraft to it again without losing paired phones or your private calendar link. A **Stop** button also appears if opening a folder takes a moment.
+
 **29 November 2026**
 
 - **A sidebar that gets out of the way**, on a computer. The button beside the notebook's name (or <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\\</kbd>) collapses the sidebar to a strip of icons, and the page gets the room. Point at the strip and the whole sidebar opens over the page, without moving it; move away and it closes. The same button keeps it open again, as before. Assaycraft remembers which you chose.
@@ -193,7 +199,7 @@ The welcome screen offers two ways to keep a notebook:
 | **A folder on this computer** | Any folder you pick                                  | One computer, your own backups                      |
 | **Browser storage**           | Inside the browser (works in Firefox and Safari too) | Trying it out, or browsers that cannot open folders |
 
-Saving into a folder needs a Chromium browser (Chrome, Edge, Brave, Arc). Safari and Firefox can open a notebook folder but not save into it, so they copy its notebook into browser storage. The first time you open a notebook you can fill it with examples: templates, sub-templates, protocols, stocks, a paper, a task board and an **example entry** (`Projects/Getting started/EXAMPLE-1`) that shows a flow, a buffer and a citation in use. Its ID is outside your numbering, so your first entry is still `EXP-0001`. The example tasks, stocks, note, paper and entry are marked _example_ (`example: true` in their file, _Example_ in a stock's Notes): they plan nothing (no due dates, nothing on Home's _Next 7 days_ or in your calendar link) and hold nothing (no stock is in a freezer). _Settings → Notebook → Remove the examples_ clears them all at once; the templates and protocols stay, as they are tools rather than examples.
+Saving into a folder needs a Chromium browser (Chrome, Edge, Brave, Arc). Safari and Firefox can open a notebook folder but not save into it, so they copy its notebook into browser storage. The first time you open a notebook you can fill it with examples: templates, sub-templates, protocols, stocks, a paper, a task board and an **example entry** (`Projects/Getting started/EXAMPLE-1`) that shows a flow, a buffer and a citation in use. Its ID is outside your numbering, so your first entry is still `EXP-0001`. The example tasks, stocks, note, paper and entry are marked _example_ (`example: true` in their file, _Example_ in a stock's Notes): they plan nothing (no due dates, nothing on Home's _This week_ or in your calendar link) and hold nothing (no stock is in a freezer). _Settings → Notebook → Remove the examples_ clears them all at once; the templates and protocols stay, as they are tools rather than examples.
 
 **The tour.** A new notebook starts a short tour. It first asks for **your name**, which signs your entries as their author (the same setting as in _Settings → Notebook_). Then it points at each part of the app: the New entry button, the library (protocols, stocks and literature), templates, notes, boards and the calendar, then opens the example entry to show its **flow** and its **buffer calculator**, the `/` menu, search, **connecting your phone** and saving. Click _Next_ (or press →), _Back_ (←), or _Skip tour_ (Esc). It only starts once; take it again from _Settings → About_, the notebook menu or by searching “tour”.
 
@@ -667,12 +673,13 @@ A flow step not started yet can be planned for a day (_Set date_ on its card, or
 
 ## Home and search
 
-- **Home** shows the pages you edited last (_Jump back in_), the next 7 days (entries and tasks), any overdue tasks, and a GitHub-style **activity graph**: one square per day for the last 6 months, darker on the days you edited more.
-- **Search** with <kbd>Ctrl</kbd> <kbd>K</kbd> (<kbd>⌘</kbd> <kbd>K</kbd> on a Mac) finds entries, protocols, templates, cards, papers (also by author) and single stocks by their title, ID or text, and runs commands such as _New task_, _Add a paper_, _Import PDF_ or _Take the tour_.
+- **Home** is laid out in tiles: **Continue** shows the entry you last worked on, large, and the three before it; **This week** shows what is planned (entries, tasks and any overdue tasks); **Activity** is a GitHub-style graph of the days you worked over the last 6 months and what the notebook holds; followed by **Protocols** and **Start from a template** as one row. **New entry** and **New task** sit by the greeting.
+- **Search** with <kbd>Ctrl</kbd> <kbd>K</kbd> (<kbd>⌘</kbd> <kbd>K</kbd> on a Mac; <kbd>Esc</kbd> or clicking _Esc_ closes it) finds entries, protocols, templates, cards, papers (also by author) and single stocks by their title, ID or text, and runs commands such as _New task_, _Add a paper_, _Import PDF_ or _Take the tour_.
+- **Collapsible sidebar** (on a computer): click the button beside the notebook's name (or press <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\\</kbd>) to collapse the sidebar to a strip of icons; hover the strip to open it over the page without shifting your layout.
 
 ## Version history
 
-Every entry, protocol, template, board card and stock collection keeps its earlier versions. Open them from the page's **⋯** menu → _Version history_.
+Every entry, protocol, template, board card and stock collection keeps its earlier versions. Click **History** at the top of a page (next to _Lock_), or open **⋯ → Version history** (also in a stock collection's menu).
 
 **When a version is kept.** Not on every keystroke, but once per **editing session**: when you come back to a page after a break of 10 minutes or more (or after an hour of non-stop editing), the page as it was before is kept as a version. So each version is one sitting's work.
 
@@ -709,7 +716,7 @@ On disk, the trash is the notebook's `.trash/` folder. `.trash/trash.json` remem
 
 ## Where the notebook is stored
 
-**A folder.** Assaycraft reads and writes the folder directly. The browser remembers it, and after a restart it may ask once to allow access again. If you change a file in another program, Assaycraft picks the change up when you come back to the window.
+**A folder.** Assaycraft reads and writes the folder directly. The browser remembers it, and after a restart it may ask once to allow access again. If the folder is moved or renamed, click **Find the folder…** on the welcome screen to relink it without losing paired phones or your private calendar link. If you change a file in another program, Assaycraft picks the change up when you come back to the window.
 
 **Browser storage.** The notebook lives inside the browser's own storage. It works everywhere, but it is tied to that browser on that device: export a .zip regularly as a backup. Assaycraft asks the browser to keep it rather than clear it when space runs low (Firefox asks you once; Chrome and Safari decide on their own, and Safari may still clear a site you have not visited for weeks, so keep those backups).
 
@@ -732,7 +739,7 @@ The same notebook on your computer and your phone, without storing it online.
 **Then**
 
 - While Assaycraft is open on both devices, what you write on one appears on the other within a second or two, also in a page open on both.
-- The phone keeps its copy and opens it without a connection. When both are open again they catch up: a page changed on one side is copied to the other, and a page deleted on one side is deleted on the other, unless it was changed there since.
+- The phone keeps its copy and opens it without a connection. When both are open again they catch up: a page changed on one side is copied to the other, and a page deleted on one side is deleted on the other, unless it was changed there since. If a phone's browser storage was cleared or is empty, reconnecting it will not wipe files on your computer.
 - A page changed on both before they caught up keeps its latest edit, on both devices: the time the page was last edited decides (when that cannot tell, the computer's). The other version goes into the page's [version history](#version-history), on both devices, marked _Replaced by a later edit_ (or _From iPhone_), and is kept there for good; a message names the page. A page being edited at that moment keeps the edit being made. Pictures, PDFs and other files that are not text cannot go into a history: both are kept, the other device's as “… (from iPhone).png”. Nothing is overwritten without a trace: whenever a page is replaced by the other device's version, the version it replaces goes into its history (_Before sync_).
 - Copies “… (from iPhone).md” made by earlier versions are listed on _Connect a phone_ under **Pages kept twice**: the ones that are only an older version of their page (the same, or a version in its history) go to the trash in one go with **Move … older copies to the trash**; compare the others with their page and delete the one you do not need.
 - The phone reconnects by itself whenever the notebook is open on both. The icon at the foot of the sidebar shows how it is going (green: in sync); click it for the details. On the phone the menu item is _Computer connection_, with _Try to connect now_ while the two are apart.
