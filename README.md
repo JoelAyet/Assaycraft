@@ -17,10 +17,10 @@ A local-first electronic lab notebook (ELN) that runs in your browser. **Every e
 - **File uploads**: drag and drop or paste images, PDFs, CSVs or anything else. Files are stored next to the entry. Images get captions and sizes (TIFFs from microscopes and gel imagers too, 16-bit included, and iPhone HEIC photos, saved as JPEG), and you can draw lines, arrows, boxes and text on them to label a gel; PDFs and Excel workbooks preview inline (on phones too), and a CSV or an Excel sheet can be turned into a table. Copy a file or image into another entry and the file is copied into that entry's folder too.
 - **SnapGene files** (`.dna`, and GenBank / FASTA): drop one into an entry to get a plasmid map using SnapGene's feature colors, a feature table, GC% and the sequence. The original file stays in your folder, ready to open in SnapGene.
 - **Protocols**: your lab's reference methods (SOPs), with an ID (`P-0001`), a version, a status (draft, active, retired) and a history of what changed in each version.
-- **Stocks**: your primers, plasmids, glycerol stocks, seeds, antibodies and cell lines, one table per collection with an ID for each (`PR-0001`). Primers get their length, GC % and Tm worked out from the sequence (nearest-neighbor, SantaLucia 1998, 50 mM Na⁺, 250 nM primer). Type `/stock` in an entry to link one (`PR-0001 EGFP-fwd`): a click opens its table with that stock picked out, its full sequence and details, and every entry that uses it. Add rows one by one, paste them from Excel or import a CSV; rename, add and remove columns; search finds single stocks too.
   - Link them from an entry's _Protocols_ field, or anywhere in the text with `/` → _Protocol_. You can also insert a copy of the steps to check them off and note changes.
   - Link them in a template and every new entry from it is linked too. Start an entry straight from a protocol with _New entry with protocol_.
   - Click a linked protocol to read it in a side panel. Each protocol lists where it is used, and each entry lists the pages that link to it.
+- **Stocks and freezers**: your primers, plasmids, glycerol stocks, seeds, antibodies and cell lines, one table per collection with an ID for each (`PR-0001`). Primers get their length, GC % and Tm worked out from the sequence (nearest-neighbor, SantaLucia 1998, 50 mM Na⁺, 250 nM primer). Type `/stock` in an entry to link one (`PR-0001 EGFP-fwd`): a click opens its table with that stock picked out, its full sequence and details, and every entry that uses it. Add rows one by one, paste them from Excel or import a CSV; rename, add and remove columns; search finds single stocks too. The **Freezers** tab tracks freezers, shelves and boxes (9 × 9, 10 × 10, 8 × 12 or 5 × 5) place by place, updating each stock's location automatically.
 - **PDF protocols become editable protocols**: import a vendor protocol, a kit handbook or an SOP and it is converted in your browser into headings, numbered steps (with sub-steps), bullet lists, tables you can calculate in, figures, bold/italic, super- and subscripts and links. Page headers, footers and contents pages are left out and two-column pages are read in order. The PDF is kept with the protocol, to compare them side by side.
 - **Templates and sub-templates**:
   - _Templates_ are ready-made entries for experiments you repeat, e.g. "Molecular cloning". A new entry starts as a copy.
@@ -28,19 +28,19 @@ A local-first electronic lab notebook (ELN) that runs in your browser. **Every e
   - `{{Double brackets}}` such as `{{Plasmid}}` or `{{Enzyme|EcoRI}}` (with a default) are the blanks: a new entry asks for each one once and writes the answer everywhere it appears, including table cells, formulas, buffers and flow steps. The Templates page shows how, with an example.
   - _New template_ guides you: start from a suggested outline, a blank page or an existing entry, pick sub-templates and protocols, and read how it all works as you go. Each template is checked for missing sub-templates, broken `{{` braces and conflicting defaults.
   - You can save any entry as a template or a protocol, or any selection as a sub-template.
-- **Flows** (type `/flow`): plan a series of experiments inside the entry that coordinates them, e.g. _Transformation → Incubation → Expression → Purification_. Each step starts as its own entry (from the step's template) when you click **Start**, and its card then shows that entry's status, date, lock and one-line **Result**. Give a step a day before starting it (it shows on the calendar), and started steps sit under the flow's entry in the sidebar. Inside a step, a bar says where it is in the flow (_Step 2 of 5 in EXP-0040_) with the steps before and after. In the file a flow is a numbered list of links. [How flows work](docs/GUIDE.md#flows-a-series-of-experiments).
-- **Plate layouts** (type `/plate`): 24-, 48-, 96- or 384-well plate maps. Add samples, standards and blanks, then click or drag across wells, or fill a whole row or column; keyboard works too. Samples link to stocks or entries (the stock then lists the entry as using it), and the well list copies out for Excel or a plate reader. Saved as an ordinary table of wells. [More in the guide](docs/GUIDE.md#plate-layouts).
+- **Flows** (type `/flow`): plan a series of experiments inside the entry that coordinates them, e.g. _Transformation → Incubation → Expression → Purification_. Each step starts as its own entry (from the step's template) when you click **Start**, and its card then shows that entry's status, date, lock and one-line **Result**. Give a step a day before starting it (it shows on the calendar), drag steps to reorder them, and started steps sit under the flow's entry in the sidebar. Inside a step, a bar says where it is in the flow (_Step 2 of 5 in EXP-0040_) with the steps before and after. In the file a flow is a numbered list of links. [How flows work](docs/GUIDE.md#flows-a-series-of-experiments).
+- **Plate layouts** (type `/plate`): 6-, 12-, 24-, 48-, 96- or 384-well plate maps. Add samples, standards and blanks, then click or drag across wells, or fill a whole row or column; keyboard works too. Samples link to stocks or entries (the stock then lists the entry as using it), and the well list copies out for Excel or a plate reader. Saved as an ordinary table of wells. [More in the guide](docs/GUIDE.md#plate-layouts).
 - **One layout everywhere**: every page that lists things (protocols, stocks, papers, templates, notes, boards, the calendar, folders, the trash) starts with its title, then a bar with its views and tools and one **New** button that makes what the page holds; **▾** beside it has the other ways to add, such as importing PDFs or BibTeX.
 - **Trash**: deleted pages, boards and folders wait on the Trash page; restore them where they were, with their attachments, or delete them forever. [More in the guide](docs/GUIDE.md#trash).
 - **Literature**: a library of the papers you read. Add one by DOI or PubMed ID (looked up on Crossref or PubMed; only the identifier is sent), by hand, or import BibTeX and RIS from Zotero, Mendeley or EndNote. Each paper is a page for your reading notes with its reference, DOI and PubMed links, and a reading status (_To read_, _Reading_ or _Read_) you can track as a list or a board. Type `/cite` in an entry or note to cite one (`Jinek et al., 2012`, a link to the paper), and each paper lists where it is cited. Copy a citation or BibTeX, or export the library as a `.bib` file. [More in the guide](docs/GUIDE.md#literature).
-- **Notes**: meeting notes, journal clubs and ideas on their own page, below Templates. A note is written like an entry but has only a date and tags: no ID, project or status, and it stays off the calendar and boards.
-- **Kanban boards** (Notion-like):
-  - The built-in **Experiments** board shows every entry by status; drag a card to change its status.
+- **Notes**: meeting notes, journal clubs and ideas on their own page, below Templates. A note is written like an entry but has only a date and tags: no ID, project or status, and it stays off the calendar and boards. From an entry's right-edge index, click _New note_ to write a note side by side with the entry.
+- **Kanban boards** (Notion-like, with keyboard support):
+  - The built-in **Experiments** board shows every entry by status; drag a card to change its status. Moving an entry to _Failed_ offers **Troubleshoot** (adds a troubleshooting section) and **Repeat** (plans a linked repeat for today).
   - Your own boards come in two kinds, chosen when you make one (and switchable later from its **⋯** menu):
     - **Things to track** (the default): constructs, samples, orders… moving through the stages you name, e.g. _Designed → PCR → Assembled → Sequenced_. Cards have tags, linked entries and protocols and a full notes editor, but no due date, so they stay off the calendar.
-    - **Tasks** (e.g. "Lab tasks"): to-dos with a due date and a priority. They show on the calendar and in Home's next 7 days, and Home warns when one is overdue.
-- **Calendar**: month, week and agenda views. The week is laid out by the hour, with an all-day row on top: drag an experiment or a reminder to another hour or day, or into the all-day row to take its time away, stretch an experiment by its bottom edge to change how long it lasts, and click an empty hour to plan an entry then. Entries appear on their experiment date (including multi-day spans) and tasks on their due date. Reminders and planned flow steps show too; check reminders off from the calendar. Drag to reschedule, or click a day to plan an entry or a task. Color it by status or by project. The week starts on Monday or Sunday, as you choose in _Settings → Appearance_ (the activity graph on Home follows it too).
-- **Version history**: every entry, protocol, template and stock collection keeps its earlier versions. _⋯ → Version history_ shows them by day, with what changed word by word (and in the properties, such as the status), lets you compare any version with the current one and restore it. A restore can be undone, as the version it replaces is kept too.
+    - **Tasks** (e.g. "Lab tasks"): to-dos with a due date, optional time and priority. They show on the calendar (where you can tick them off) and in Home's _This week_, and Home warns when one is overdue.
+- **Calendar**: month, week and agenda views, with trackpad and touch swiping. The week is laid out by the hour, with an all-day row on top: drag an experiment, task or reminder to another hour or day, or into the all-day row to take its time away, stretch an item by its bottom edge to change how long it lasts, and click an empty hour to plan an entry or task then. Entries appear on their experiment date (including multi-day spans) and tasks on their due date. Reminders and planned flow steps show too; check tasks and reminders off from the calendar. Color it by status or by project, or type `/calendar` to embed a week inside any entry or note. The week starts on Monday or Sunday, as you choose in _Settings → Appearance_ (the activity graph on Home follows it too).
+- **Version history**: every entry, protocol, template and stock collection keeps its earlier versions. Click **History** at the top of a page (or **⋯ → Version history**) to view them by day, with what changed word by word (and in the properties, such as the status), compare any version with the current one and restore it. A restore can be undone, as the version it replaces is kept too.
 - **Home, in tiles**: _Continue_ shows the entry you last worked on, large, and the three before it; _This week_ what is planned; _Activity_ a GitHub-style graph of the days you worked and what the notebook holds; then your protocols, and the templates as one row to start from. _New entry_ and _New task_ sit by the greeting.
 - **Search everything** with <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>K</kbd> (<kbd>Esc</kbd>, or a click on it, closes it), a trash with undo, print to PDF, and export/import as a `.zip`.
 - **A sidebar that gets out of the way**: collapse it to a strip of icons with the button by the notebook's name (or <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>\</kbd>) and the page gets the room; point at the strip and the whole sidebar opens over the page until you move away.
@@ -118,7 +118,7 @@ Keep the same address once people use it: notebooks in browser storage, the offl
 
 When you start, Assaycraft asks how to store the notebook:
 
-- **Open a notebook folder (recommended).** Pick an empty folder, or one you used before. Everything is saved there as Markdown, so you can back it up, put it in Git or read it with any editor (VS Code, Obsidian, GitHub). Saving into the folder needs a Chromium browser such as Chrome, Edge, Brave or Arc; the browser remembers the folder and may ask you to allow access again after a restart. Safari and Firefox can open a notebook folder too, but cannot save into it: they copy its notebook into browser storage, and _Export notebook (.zip)_ takes your changes back.
+- **Open a notebook folder (recommended).** Pick an empty folder, or one you used before. Everything is saved there as Markdown, so you can back it up, put it in Git or read it with any editor (VS Code, Obsidian, GitHub). Saving into the folder needs a Chromium browser such as Chrome, Edge, Brave or Arc; the browser remembers the folder and may ask you to allow access again after a restart (if you move or rename the folder, use **Find the folder…** to relink it without losing paired phones or your calendar link). Safari and Firefox can open a notebook folder too, but cannot save into it: they copy its notebook into browser storage, and _Export notebook (.zip)_ takes your changes back.
 - **Browser storage.** Works in any browser (Firefox, Safari…). The notebook lives inside the browser; use _Export notebook (.zip)_ to back it up.
 
 Changes are saved automatically. If you edit a file in another program, Assaycraft picks the change up when you come back to the window.
@@ -227,7 +227,7 @@ Built-in variables: `{{date}}`, `{{time}}`, `{{weekday}}`, `{{id}}`, `{{title}}`
 
 ## Version history
 
-Open it from a page's **⋯** menu (or a stock collection's menu) → _Version history_.
+Click **History** at the top of a page (next to _Lock_), or open **⋯ → Version history** (also in a stock collection's menu).
 
 - **When a version is kept**: once per editing session. When you start editing a page again after a break of 10 minutes or more (or after an hour of non-stop editing), the page as it was is kept as a version. Restoring a version also keeps the one it replaces, marked _Before restoring_, so a restore can be undone.
 - **What you see**: the versions by day, each with the number of words added and removed. Pick one to see what changed in it (edited lines word by word, changed properties such as the title or status), or switch to _Compare with current_. Long unchanged stretches are folded; click to unfold them.
@@ -237,7 +237,7 @@ Open it from a page's **⋯** menu (or a stock collection's menu) → _Version h
 
 ## Importing PDF protocols
 
-1. Open **Protocols → Import PDF**, or drop PDFs onto the Protocols page. You can also choose **New protocol → From a PDF**. With one PDF you can check the name and purpose found in it before creating the protocol; several PDFs are imported one after the other.
+1. Open **Protocols → New protocol ▾ → Import PDF**, or drop PDFs onto the Protocols page. You can also choose **New protocol → From a PDF**. With one PDF you can check the name and purpose found in it before creating the protocol; several PDFs are imported one after the other.
 2. Assaycraft reads the PDF in your browser (nothing is uploaded) and rebuilds it as an editable protocol:
    - the biggest text on the first page becomes the name, and a subtitle under it the purpose;
    - bigger and bold lines become headings; `1.`, `a)`, `Step 3`, `•` and drawn bullets become numbered steps and lists, nested where they are indented, and the numbering continues after a note or a heading;
@@ -288,18 +288,25 @@ The PDF tests use sample PDFs made with Word-style (LibreOffice), Chromium and R
 
 Code layout:
 
-| Path             | What                                                             |
-| ---------------- | ---------------------------------------------------------------- |
-| `src/fs/`        | Storage: a folder on disk (File System Access API), or IndexedDB |
-| `src/notebook/`  | Notebook model, front matter, saving, IDs, starter content       |
-| `src/markdown/`  | Markdown ⇄ editor document (markdown-it + prosemirror-markdown)  |
-| `src/editor/`    | TipTap editor, toolbar, `/` menu, file/image/sub-template blocks |
-| `src/sheet/`     | Spreadsheet block and formula engine                             |
-| `src/bio/`       | SnapGene / GenBank / FASTA readers and the plasmid map           |
-| `src/templates/` | Sub-template expansion, variables, copying attached files        |
-| `src/pdf/`       | PDF import: reading pages with PDF.js, rebuilding the layout     |
-| `src/offline/`   | Offline copy of the hosted app (service worker)                  |
-| `src/sync/`      | Connect a phone: pairing, WebRTC and relay links, file sync      |
-| `src/calendar/`  | Calendars: the private calendar link, other calendars (iCal)     |
-| `worker/`        | The Cloudflare Worker: serves the app, and the phone relay       |
-| `src/ui/`        | Pages: home, entries, protocols, boards, calendar, templates…    |
+| Path              | What                                                             |
+| ----------------- | ---------------------------------------------------------------- |
+| `src/fs/`         | Storage: a folder on disk (File System Access API), or IndexedDB |
+| `src/notebook/`   | Notebook model, front matter, saving, caching, IDs, starters     |
+| `src/markdown/`   | Markdown ⇄ editor document (markdown-it + prosemirror-markdown)  |
+| `src/editor/`     | TipTap editor, toolbar, `/` menu, file/image/sub-template blocks |
+| `src/sheet/`      | Spreadsheet block and formula engine                             |
+| `src/buffer/`     | Buffer and dilution calculator block                             |
+| `src/flow/`       | Experiment flow block and step tracking                          |
+| `src/plate/`      | 6- to 384-well plate layout block                                |
+| `src/bio/`        | SnapGene / GenBank / FASTA readers and the plasmid map           |
+| `src/stocks/`     | Stock collections, primer Tm calculator and freezers/boxes       |
+| `src/literature/` | Paper library, DOI/PubMed lookup and BibTeX/RIS import/export    |
+| `src/reminders/`  | Inline `/reminder` items and calendar integration                |
+| `src/history/`    | Reverse-delta version history and word-by-word diffs             |
+| `src/templates/`  | Sub-template expansion, variables, copying attached files        |
+| `src/pdf/`        | PDF import: reading pages with PDF.js, rebuilding the layout     |
+| `src/offline/`    | Offline copy of the hosted app (service worker)                  |
+| `src/sync/`       | Connect a phone: pairing, WebRTC and relay links, file sync      |
+| `src/calendar/`   | Calendars: the private calendar link, other calendars (iCal)     |
+| `worker/`         | The Cloudflare Worker: serves the app, relay and calendar links  |
+| `src/ui/`         | Pages: home, entries, protocols, boards, calendar, templates…    |
