@@ -49,6 +49,8 @@ export class IdbVault implements Vault {
   readonly id: string;
   readonly name: string;
   private db: IDBDatabase;
+  /** Short-lived stats populated by list()/walk() so scanVault() avoids opening a transaction per file. */
+  private stats = new Map<string, { stat: FileStat; at: number }>();
 
   private constructor(db: IDBDatabase, id: string, name: string) {
     this.db = db;
@@ -84,7 +86,13 @@ export class IdbVault implements Vault {
   }
 
   close() {
+    this.stats.clear();
     this.db.close();
+  }
+
+  private changed(path: string) {
+    this.stats.delete(path);
+    for (const key of this.stats.keys()) if (key.startsWith(`${path}/`)) this.stats.delete(key);
   }
 
   private tx(stores: string[], mode: IDBTransactionMode) {
@@ -103,9 +111,11 @@ export class IdbVault implements Vault {
     const prefix = splitPath(dir).join('/');
     const store = this.tx([META], 'readonly').objectStore(META);
     const recs = await reqToPromise((prefix ? store.getAll(below(prefix)) : store.getAll()) as IDBRequest<Meta[]>);
+    const at = Date.now();
     const seen = new Map<string, VaultEntry>();
     const start = prefix ? prefix.length + 1 : 0;
     for (const rec of recs) {
+      if (rec.kind === 'file') this.stats.set(rec.path, { stat: { size: rec.size ?? 0, lastModified: rec.lastModified }, at });
       const rest = rec.path.slice(start);
       if (!rest) continue;
       const slash = rest.indexOf('/');
@@ -118,10 +128,61 @@ export class IdbVault implements Vault {
     return [...seen.values()];
   }
 
+  async walk(dir: string, skip: (entry: VaultEntry) => boolean = () => false): Promise<VaultEntry[]> {
+    const prefix = splitPath(dir).join('/');
+    const store = this.tx([META], 'readonly').objectStore(META);
+    const recs = await reqToPromise((prefix ? store.getAll(below(prefix)) : store.getAll()) as IDBRequest<Meta[]>);
+    const at = Date.now();
+    const byPath = new Map<string, VaultEntry>();
+    const start = prefix ? prefix.length + 1 : 0;
+    for (const rec of recs) {
+      if (rec.kind === 'file') this.stats.set(rec.path, { stat: { size: rec.size ?? 0, lastModified: rec.lastModified }, at });
+      const rest = rec.path.slice(start);
+      if (!rest) continue;
+      const parts = rest.split('/');
+      for (let i = 0; i < parts.length - 1; i++) {
+        const p = prefix ? `${prefix}/${parts.slice(0, i + 1).join('/')}` : parts.slice(0, i + 1).join('/');
+        if (!byPath.has(p)) byPath.set(p, { name: parts[i], path: p, kind: 'directory' });
+      }
+      const name = parts[parts.length - 1];
+      const prev = byPath.get(rec.path);
+      if (!prev || rec.kind === 'directory') byPath.set(rec.path, { name, path: rec.path, kind: rec.kind });
+    }
+    // Parents before children so skipped directories exclude their entire subtree.
+    const ordered = [...byPath.values()].sort((a, b) => a.path.split('/').length - b.path.split('/').length);
+    const skippedDirs = new Set<string>();
+    const out: VaultEntry[] = [];
+    for (const entry of ordered) {
+      let ancestorSkipped = false;
+      let cur = entry.path;
+      for (;;) {
+        const slash = cur.lastIndexOf('/');
+        if (slash <= prefix.length) break;
+        cur = cur.slice(0, slash);
+        if (skippedDirs.has(cur)) {
+          ancestorSkipped = true;
+          break;
+        }
+      }
+      if (ancestorSkipped) continue;
+      if (skip(entry)) {
+        if (entry.kind === 'directory') skippedDirs.add(entry.path);
+        continue;
+      }
+      out.push(entry);
+    }
+    return out;
+  }
+
   async stat(path: string): Promise<FileStat | null> {
-    const rec = await this.meta(splitPath(path).join('/'));
+    const p = splitPath(path).join('/');
+    const hit = this.stats.get(p);
+    if (hit && Date.now() - hit.at < 3000) return hit.stat;
+    const rec = await this.meta(p);
     if (!rec || rec.kind !== 'file') return null;
-    return { size: rec.size ?? 0, lastModified: rec.lastModified };
+    const stat = { size: rec.size ?? 0, lastModified: rec.lastModified };
+    this.stats.set(p, { stat, at: Date.now() });
+    return stat;
   }
 
   async readText(path: string): Promise<string> {
@@ -167,11 +228,13 @@ export class IdbVault implements Vault {
     tx.objectStore(FILES).put(rec);
     meta.put(metaOf(rec));
     await txDone(tx);
+    this.stats.set(p, { stat: { size, lastModified: now }, at: Date.now() });
   }
 
   async remove(path: string): Promise<void> {
     const p = splitPath(path).join('/');
     if (!p) throw new VaultError('Refusing to remove the notebook root');
+    this.changed(p);
     const tx = this.tx([FILES, META], 'readwrite');
     for (const name of [FILES, META]) {
       tx.objectStore(name).delete(p);
@@ -193,6 +256,8 @@ export class IdbVault implements Vault {
   async exists(path: string): Promise<boolean> {
     const p = splitPath(path).join('/');
     if (!p) return true;
+    const hit = this.stats.get(p);
+    if (hit && Date.now() - hit.at < 3000) return true;
     if (await this.meta(p)) return true;
     return (await reqToPromise(this.tx([META], 'readonly').objectStore(META).count(below(p)))) > 0;
   }

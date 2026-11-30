@@ -3,16 +3,18 @@ import type { Vault, VaultEntry } from './types';
 
 /** Recursively list all files under `dir`. Directories named in `skip` are not entered. */
 export async function walk(vault: Vault, dir: string, skip: (entry: VaultEntry) => boolean = () => false): Promise<VaultEntry[]> {
+  if (vault.walk) return vault.walk(dir, skip);
   const out: VaultEntry[] = [];
-  const queue = [dir];
-  while (queue.length) {
-    const d = queue.shift()!;
+  const visit = async (d: string) => {
+    const subdirs: string[] = [];
     for (const entry of await vault.list(d)) {
       if (skip(entry)) continue;
       out.push(entry);
-      if (entry.kind === 'directory') queue.push(entry.path);
+      if (entry.kind === 'directory') subdirs.push(entry.path);
     }
-  }
+    if (subdirs.length) await Promise.all(subdirs.map(visit));
+  };
+  await visit(dir);
   return out;
 }
 

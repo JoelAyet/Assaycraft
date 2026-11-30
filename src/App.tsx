@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { CircleAlert, CircleCheck, Info, X } from 'lucide-react';
 import { dismissToast, getState, navigate, setState, toast, useNotebook, type Accent, type PageFont, type Theme } from './notebook/store';
 import { beginOpening, finishOpening, flushAllWrites, hasPendingWrites, isOpenCurrent, openNotebook, rescan } from './notebook/actions';
@@ -7,16 +7,8 @@ import { Sidebar } from './ui/Sidebar';
 import { Welcome } from './ui/Welcome';
 import { HomePage } from './ui/HomePage';
 import { DocPage } from './ui/DocPage';
-import { FolderPage } from './ui/FolderPage';
-import { BoardPage } from './ui/BoardPage';
-import { CalendarPage } from './ui/CalendarPage';
-import { TemplatesPage } from './ui/TemplatesPage';
 import { ProtocolsPage } from './ui/protocols';
-import { NotesPage } from './ui/NotesPage';
 import { StocksPage } from './stocks/StocksPage';
-import { LiteraturePage } from './literature/LiteraturePage';
-import { TrashPage } from './ui/TrashPage';
-import { SettingsPage } from './ui/SettingsPage';
 import { PhonePage } from './ui/PhonePage';
 import { openConnectComputer } from './ui/ConnectComputer';
 import { parsePairCode } from './sync/manager';
@@ -26,6 +18,15 @@ import { ContextMenuHost, DialogHost } from './ui/overlay';
 import { TourHost } from './ui/Tour';
 import { TooltipHost } from './ui/Tooltip';
 import { openNewEntryDialog } from './ui/NewEntryDialog';
+
+const FolderPage = lazy(() => import('./ui/FolderPage').then((m) => ({ default: m.FolderPage })));
+const BoardPage = lazy(() => import('./ui/BoardPage').then((m) => ({ default: m.BoardPage })));
+const CalendarPage = lazy(() => import('./ui/CalendarPage').then((m) => ({ default: m.CalendarPage })));
+const TemplatesPage = lazy(() => import('./ui/TemplatesPage').then((m) => ({ default: m.TemplatesPage })));
+const NotesPage = lazy(() => import('./ui/NotesPage').then((m) => ({ default: m.NotesPage })));
+const LiteraturePage = lazy(() => import('./literature/LiteraturePage').then((m) => ({ default: m.LiteraturePage })));
+const TrashPage = lazy(() => import('./ui/TrashPage').then((m) => ({ default: m.TrashPage })));
+const SettingsPage = lazy(() => import('./ui/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 function useAppearance(theme: Theme, accent: Accent, pageFont: PageFont) {
   useEffect(() => {
@@ -125,7 +126,9 @@ function Shell() {
     };
     let last = 0;
     const onFocus = () => {
-      if (Date.now() - last < 2000) return;
+      // Browser (IndexedDB) notebooks cannot be edited by external desktop apps; skip focus rescans there.
+      if (getState().vault?.kind === 'browser') return;
+      if (Date.now() - last < 5000) return;
       last = Date.now();
       void rescan();
     };
@@ -157,7 +160,9 @@ function Shell() {
       {navOpen && <div className="gc-nav-backdrop" onClick={() => setState({ navOpen: false })} aria-hidden="true" />}
       {/* Behind the phone's open menu, the page cannot be reached. */}
       <main className="gc-main" key={route.name === 'doc' ? 'doc' : route.name} inert={navOpen || undefined}>
-        <Page />
+        <Suspense fallback={<div className="gc-page gc-page-loading" />}>
+          <Page />
+        </Suspense>
       </main>
       <CardPeek />
       <CommandPalette />
@@ -203,16 +208,29 @@ export function App() {
   const theme = useNotebook((s) => s.theme);
   const accent = useNotebook((s) => s.accent);
   const pageFont = useNotebook((s) => s.pageFont);
+  // Hold back Welcome briefly while autoOpen() checks/reopens the last notebook so returning users
+  // do not flash the Welcome hero + LabCycle animation on every reload.
+  const [booting, setBooting] = useState(() => !location.hash.startsWith('#/pair/'));
   useAppearance(theme, accent, pageFont);
   useEffect(() => {
-    if (autoOpened) return;
+    if (!booting) return;
+    const timer = setTimeout(() => setBooting(false), 350);
+    return () => clearTimeout(timer);
+  }, [booting]);
+  useEffect(() => {
+    if (autoOpened) {
+      setBooting(false);
+      return;
+    }
     autoOpened = true;
     const secret = takePairLink();
     if (secret) {
+      setBooting(false);
       openConnectComputer({ secret });
       return;
     }
-    void autoOpen().then(() => {
+    void autoOpen().finally(() => {
+      setBooting(false);
       if (!getState().vault && location.hash.length > 2) navigate({ name: 'home' }, { replace: true });
     });
   }, []);
@@ -234,7 +252,7 @@ export function App() {
   }, []);
   return (
     <>
-      {vault ? <Shell /> : <Welcome />}
+      {vault ? <Shell /> : booting ? null : <Welcome />}
       <DialogHost />
       <TourHost />
       <TooltipHost />

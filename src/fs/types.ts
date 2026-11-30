@@ -35,6 +35,8 @@ export interface Vault {
   exists(path: string): Promise<boolean>;
   /** Optional fast rename/move of a single file. */
   moveFile?(from: string, to: string): Promise<void>;
+  /** Optional single-pass recursive listing (e.g. IndexedDB range scan). */
+  walk?(dir: string, skip?: (entry: VaultEntry) => boolean): Promise<VaultEntry[]>;
   /** Release any open storage handle (e.g. IndexedDB connection) when closing the notebook. */
   close?(): void;
 }
