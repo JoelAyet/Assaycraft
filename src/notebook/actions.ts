@@ -57,6 +57,7 @@ import { HISTORY_DIR, historyPathFor, moveHistory, readHistory, recordVersion, v
 import { fingerprint } from '../sync/crypto';
 import { noteResolved, useResolvedPages } from '../sync/resolved';
 import { ACTIVITY_FILE, flushActivity, forgetEdit, importActivity, loadActivity, recordEdit, reloadActivity } from './activity';
+import { loadMetaCache, saveMetaCache } from './cache';
 import { SyncableVault } from '../sync/vault';
 import { setSyncHooks, startSync, stopSync } from '../sync/manager';
 import { startFeed, stopFeed } from '../calendar/feed';
@@ -171,8 +172,10 @@ export async function scanVault(v: Vault, prev: Record<string, DocMeta>): Promis
   const docs: Record<string, DocMeta> = {};
   const folders: string[] = [];
   const files: string[] = [];
-  for (const root of [LAYOUT.projects, LAYOUT.protocols, LAYOUT.stocks, LAYOUT.templates, LAYOUT.boards, LAYOUT.notes, LAYOUT.literature]) {
-    for (const e of await walk(v, root, skipEntry)) {
+  const roots = [LAYOUT.projects, LAYOUT.protocols, LAYOUT.stocks, LAYOUT.templates, LAYOUT.boards, LAYOUT.notes, LAYOUT.literature];
+  const walked = await Promise.all(roots.map((root) => walk(v, root, skipEntry).then((entries) => ({ root, entries }))));
+  for (const { root, entries } of walked) {
+    for (const e of entries) {
       if (e.kind === 'directory') {
         if (root === LAYOUT.projects) folders.push(e.path);
       } else if (extname(e.path) === '.md') files.push(e.path);
@@ -198,9 +201,19 @@ export async function scanVault(v: Vault, prev: Record<string, DocMeta>): Promis
       }
     }
   };
-  await Promise.all(Array.from({ length: 8 }, worker));
+  await Promise.all(Array.from({ length: Math.min(16, Math.max(1, files.length)) }, worker));
   folders.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
   return { docs, folders };
+}
+
+let cacheTimer: ReturnType<typeof setTimeout> | undefined;
+let cachedUnicodeNames: boolean | undefined;
+function persistMetaCache(v: Vault, docs: Record<string, DocMeta>, unicodeNames?: boolean) {
+  if (unicodeNames !== undefined) cachedUnicodeNames = unicodeNames;
+  clearTimeout(cacheTimer);
+  cacheTimer = setTimeout(() => {
+    if (getState().vault?.id === v.id) void saveMetaCache(v.id, { docs, unicodeNames: cachedUnicodeNames });
+  }, 1500);
 }
 
 /** Whether the folder can store file names such as "CaCl₂ 10 µM.md". */
@@ -260,14 +273,17 @@ export async function openNotebook(opened: Vault, opts: { seed?: boolean; gen?: 
     return true;
   };
   try {
-    setAsciiFileNames(!(await supportsUnicodeNames(v)));
+    const [configLoaded, cached] = await Promise.all([loadConfig(v), loadMetaCache(v.id)]);
     if (aborted()) return false;
-    let config = await loadConfig(v);
+    const unicodeNames = cached?.unicodeNames !== undefined ? cached.unicodeNames : await supportsUnicodeNames(v);
     if (aborted()) return false;
-    await moveLegacyAppDir(v).catch((err) => console.warn('Could not move .labcraft to .assaycraft:', err));
-    if (aborted()) return false;
+    cachedUnicodeNames = unicodeNames;
+    setAsciiFileNames(!unicodeNames);
+    let config = configLoaded;
     const created = !config;
     if (!config) {
+      await moveLegacyAppDir(v).catch((err) => console.warn('Could not move .labcraft to .assaycraft:', err));
+      if (aborted()) return false;
       config = defaultConfig(v.name);
       await v.write(LAYOUT.config, JSON.stringify(config, null, 2) + '\n');
       for (const d of [
@@ -282,15 +298,18 @@ export async function openNotebook(opened: Vault, opts: { seed?: boolean; gen?: 
       ])
         await v.mkdir(d);
       if (opts.seed !== false) await seedNotebook(v, config);
+      if (aborted()) return false;
     }
+    const loadLegacyAndActivity = async () => {
+      if (!created) await moveLegacyAppDir(v).catch((err) => console.warn('Could not move .labcraft to .assaycraft:', err));
+      await loadActivity(v);
+    };
+    const [{ docs, folders }] = await Promise.all([scanVault(v, created ? {} : (cached?.docs ?? {})), loadLegacyAndActivity()]);
     if (aborted()) return false;
-    const { docs, folders } = await scanVault(v, {});
-    if (aborted()) return false;
-    await loadActivity(v);
-    if (aborted()) return false;
-    const trash = await listTrash(v).catch(() => []);
-    if (aborted()) return false;
-    setState({ vault: v, config, docs, folders, trash, docKeys: {}, loading: false, opening: null, route: hashToRoute(location.hash) });
+    setState({ vault: v, config, docs, folders, trash: [], docKeys: {}, loading: false, opening: null, route: hashToRoute(location.hash) });
+    // Load the trash and persist the refreshed metadata index in the background so the UI opens immediately.
+    void loadTrash();
+    persistMetaCache(v, docs, unicodeNames);
     void startSync(v).catch((err) => console.warn('Could not start syncing with paired devices', err));
     void startFeed(v.id);
     return created;
@@ -313,6 +332,9 @@ export class UnsavedChangesError extends Error {
 export async function closeNotebook(opts: { discard?: boolean } = {}) {
   if (!(await flushAllWrites()) && !opts.discard) throw new UnsavedChangesError();
   openGen++;
+  clearTimeout(cacheTimer);
+  cacheTimer = undefined;
+  cachedUnicodeNames = undefined;
   for (const t of pending.values()) clearTimeout(t);
   pending.clear();
   for (const r of retries.values()) clearTimeout(r.timer);
@@ -386,6 +408,7 @@ export function rescan(): Promise<void> {
       // ahead of the disk; the file says what it said before them).
       for (const p of new Set([...pending.keys(), ...failedWrites, ...metaDirty.keys()])) if (before[p]) docs[p] = before[p];
       setState({ docs, folders });
+      persistMetaCache(v, docs);
       await loadTrash();
       for (const [path, listener] of externalListeners) {
         const now = docs[path];
@@ -518,7 +541,10 @@ async function writeNow(path: string, bodyOverride?: string) {
     const mtime = stat?.lastModified ?? Date.now();
     lastWritten.set(path, mtime);
     const cur = getState().docs[path];
-    if (cur) setState((s) => ({ docs: { ...s.docs, [path]: { ...cur, modified: written.modified, mtime, ...bodyFacts(body!, cur.kind) } } }));
+    if (cur) {
+      setState((s) => ({ docs: { ...s.docs, [path]: { ...cur, modified: written.modified, mtime, ...bodyFacts(body!, cur.kind) } } }));
+      persistMetaCache(v, getState().docs);
+    }
   });
 }
 

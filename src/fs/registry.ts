@@ -1,4 +1,5 @@
 import { openDb, reqToPromise, txDone } from '../lib/idb';
+import { deleteMetaCache } from '../notebook/cache';
 import { HandleVault, ensurePermission } from './handleVault';
 import { IdbVault } from './idbVault';
 import type { Vault, VaultKind } from './types';
@@ -91,6 +92,7 @@ export async function forgetNotebook(id: string): Promise<void> {
   const tx = d.transaction(STORE, 'readwrite');
   tx.objectStore(STORE).delete(id);
   await txDone(tx);
+  void deleteMetaCache(id);
 }
 
 export function newId(): string {

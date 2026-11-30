@@ -68,7 +68,25 @@ export class SyncableVault implements Vault {
     await this.raw.mkdir(path);
     this.emit({ op: 'mkdir', path });
   }
+  walk(dir: string, skip?: (entry: VaultEntry) => boolean): Promise<VaultEntry[]> {
+    return this.raw.walk ? this.raw.walk(dir, skip) : walkFallback(this.raw, dir, skip);
+  }
   close(): void {
     this.raw.close?.();
   }
+}
+
+async function walkFallback(vault: Vault, dir: string, skip: (entry: VaultEntry) => boolean = () => false): Promise<VaultEntry[]> {
+  const out: VaultEntry[] = [];
+  const visit = async (d: string) => {
+    const subdirs: string[] = [];
+    for (const entry of await vault.list(d)) {
+      if (skip(entry)) continue;
+      out.push(entry);
+      if (entry.kind === 'directory') subdirs.push(entry.path);
+    }
+    if (subdirs.length) await Promise.all(subdirs.map(visit));
+  };
+  await visit(dir);
+  return out;
 }
