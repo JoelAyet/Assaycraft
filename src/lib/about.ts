@@ -8,6 +8,7 @@ export const ABOUT = {
   name: 'Assaycraft',
   version,
   author: 'Joel Ayet',
+  logoBy: 'Daniela Ruiz',
   year: 2026,
   /** The hosted app. */
   url: 'https://assaycraftlab.com',
