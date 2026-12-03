@@ -505,6 +505,11 @@ function StripPanel({
 
   const marginCallouts = useMemo(() => layoutMarginCallouts(strip.bands, stageH), [strip.bands, stageH]);
   const activeBand = strip.bands.find((b) => b.id === activeBandId) ?? null;
+  const bandAnchorRect = useMemo(() => {
+    if (!activeBand || !stageRef.current) return null;
+    const sr = stageRef.current.getBoundingClientRect();
+    return new DOMRect(sr.left + activeBand.x * sr.width, sr.top + activeBand.y * sr.height - 6, 16, 12);
+  }, [activeBand?.id, activeBand?.x, activeBand?.y]);
 
   if (!strip.src) {
     return (
@@ -851,115 +856,121 @@ function StripPanel({
                 </div>
               )}
 
-              {/* Inline Band Editor Popover */}
+              {/* Band Editor Popover (portaled so narrow strips never clip or scroll) */}
               {activeBand && editable && (
-                <div
-                  className="gc-res-band-pop"
-                  style={{
-                    left: `${Math.min(72, Math.max(8, activeBand.x * 100))}%`,
-                    top: `${Math.min(78, Math.max(8, activeBand.y * 100 + 5))}%`,
-                  }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <div className="gc-res-band-pop-head">
-                    <strong>Edit band annotation</strong>
-                    <button type="button" className="icon-btn icon-btn-sm" aria-label="Close band editor" onClick={() => setActiveBandId(null)}>
-                      <X />
-                    </button>
-                  </div>
-                  <div className="gc-res-band-pop-fields">
-                    <input
-                      className="input"
-                      aria-label="Band name or protein"
-                      placeholder="Protein / band name (e.g. GFP)"
-                      value={activeBand.label}
-                      autoFocus
-                      onChange={(e) =>
-                        onChangeStrip((s) => ({
-                          ...s,
-                          bands: s.bands.map((b) => (b.id === activeBand.id ? { ...b, label: e.target.value } : b)),
-                        }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === 'Escape') setActiveBandId(null);
-                      }}
-                    />
-                    <div className="gc-res-band-mw-row">
+                <Popover anchor={bandAnchorRect} onClose={() => setActiveBandId(null)}>
+                  <div className="gc-res-band-pop" onClick={(e) => e.stopPropagation()}>
+                    <div className="gc-res-band-pop-head">
+                      <strong>Edit band annotation</strong>
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn-sm"
+                        aria-label="Close band editor"
+                        onClick={() => setActiveBandId(null)}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                    <div className="gc-res-band-pop-fields">
                       <input
                         className="input"
-                        aria-label="Band molecular weight or size"
-                        placeholder={`MW / size (e.g. 54 ${data.unit})`}
-                        value={activeBand.mw ?? ''}
+                        aria-label="Band name or protein"
+                        placeholder="Protein / band name (e.g. GFP)"
+                        value={activeBand.label}
+                        autoFocus
                         onChange={(e) =>
                           onChangeStrip((s) => ({
                             ...s,
-                            bands: s.bands.map((b) => (b.id === activeBand.id ? { ...b, mw: e.target.value || undefined } : b)),
+                            bands: s.bands.map((b) => (b.id === activeBand.id ? { ...b, label: e.target.value } : b)),
                           }))
                         }
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === 'Escape') setActiveBandId(null);
+                          if (e.key === 'Enter' || e.key === 'Escape') {
+                            e.stopPropagation();
+                            setActiveBandId(null);
+                          }
                         }}
                       />
-                      {strip.ladder.length >= 2 && (
+                      <div className="gc-res-band-mw-row">
+                        <input
+                          className="input"
+                          aria-label="Band molecular weight or size"
+                          placeholder={`MW / size (e.g. 54 ${data.unit})`}
+                          value={activeBand.mw ?? ''}
+                          onChange={(e) =>
+                            onChangeStrip((s) => ({
+                              ...s,
+                              bands: s.bands.map((b) => (b.id === activeBand.id ? { ...b, mw: e.target.value || undefined } : b)),
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === 'Escape') {
+                              e.stopPropagation();
+                              setActiveBandId(null);
+                            }
+                          }}
+                        />
+                        {strip.ladder.length >= 2 && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            title="Estimate MW from ladder ticks"
+                            onClick={() => {
+                              const est = estimateBandSize(strip.ladder, activeBand.y);
+                              if (est) {
+                                onChangeStrip((s) => ({
+                                  ...s,
+                                  bands: s.bands.map((b) => (b.id === activeBand.id ? { ...b, mw: formatSize(est, data.unit) } : b)),
+                                }));
+                              }
+                            }}
+                          >
+                            Auto
+                          </button>
+                        )}
+                      </div>
+                      <div className="gc-res-band-pop-foot">
+                        <div className="gc-segmented" role="group" aria-label="Band label placement">
+                          <button
+                            type="button"
+                            className={(activeBand.style ?? 'margin') === 'margin' ? 'active' : ''}
+                            onClick={() =>
+                              onChangeStrip((s) => ({
+                                ...s,
+                                bands: s.bands.map((b) => (b.id === activeBand.id ? { ...b, style: 'margin' } : b)),
+                              }))
+                            }
+                          >
+                            Margin
+                          </button>
+                          <button
+                            type="button"
+                            className={activeBand.style === 'inline' ? 'active' : ''}
+                            onClick={() =>
+                              onChangeStrip((s) => ({
+                                ...s,
+                                bands: s.bands.map((b) => (b.id === activeBand.id ? { ...b, style: 'inline' } : b)),
+                              }))
+                            }
+                          >
+                            On gel
+                          </button>
+                        </div>
                         <button
                           type="button"
                           className="btn btn-sm"
-                          title="Estimate MW from ladder ticks"
+                          aria-label="Delete band annotation"
                           onClick={() => {
-                            const est = estimateBandSize(strip.ladder, activeBand.y);
-                            if (est) {
-                              onChangeStrip((s) => ({
-                                ...s,
-                                bands: s.bands.map((b) => (b.id === activeBand.id ? { ...b, mw: formatSize(est, data.unit) } : b)),
-                              }));
-                            }
+                            onChangeStrip((s) => ({ ...s, bands: s.bands.filter((b) => b.id !== activeBand.id) }));
+                            setActiveBandId(null);
                           }}
                         >
-                          Auto
-                        </button>
-                      )}
-                    </div>
-                    <div className="gc-res-band-pop-foot">
-                      <div className="gc-segmented" role="group" aria-label="Band label placement">
-                        <button
-                          type="button"
-                          className={(activeBand.style ?? 'margin') === 'margin' ? 'active' : ''}
-                          onClick={() =>
-                            onChangeStrip((s) => ({
-                              ...s,
-                              bands: s.bands.map((b) => (b.id === activeBand.id ? { ...b, style: 'margin' } : b)),
-                            }))
-                          }
-                        >
-                          Margin
-                        </button>
-                        <button
-                          type="button"
-                          className={activeBand.style === 'inline' ? 'active' : ''}
-                          onClick={() =>
-                            onChangeStrip((s) => ({
-                              ...s,
-                              bands: s.bands.map((b) => (b.id === activeBand.id ? { ...b, style: 'inline' } : b)),
-                            }))
-                          }
-                        >
-                          On gel
+                          <Trash2 />
                         </button>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        aria-label="Delete band annotation"
-                        onClick={() => {
-                          onChangeStrip((s) => ({ ...s, bands: s.bands.filter((b) => b.id !== activeBand.id) }));
-                          setActiveBandId(null);
-                        }}
-                      >
-                        <Trash2 />
-                      </button>
                     </div>
                   </div>
-                </div>
+                </Popover>
               )}
             </div>
           )}

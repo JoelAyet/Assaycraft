@@ -600,17 +600,11 @@
   white-space: nowrap;
 }
 
-/* Inline Band Popover */
+/* Portaled Band Popover Content */
 .gc-res-band-pop {
-  position: absolute;
-  width: 236px;
-  padding: 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  background-color: var(--panel);
+  width: 244px;
+  padding: 6px;
   color: var(--text);
-  box-shadow: var(--shadow-lg);
-  z-index: 6;
   cursor: default;
 }
 .gc-res-band-pop-head {
