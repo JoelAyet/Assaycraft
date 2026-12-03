@@ -660,7 +660,7 @@ function StripPanel({
             });
           }}
         >
-          <span className="gc-res-unit-tag">{data.unit}</span>
+          {(stripIndex === 0 || strip.ladder.length > 0) && <span className="gc-res-unit-tag">{data.unit}</span>}
           {strip.ladder.map((m) => (
             <div
               key={m.id}
@@ -725,7 +725,7 @@ function StripPanel({
               )}
             </div>
           ))}
-          {strip.ladder.length === 0 && editable && (
+          {stripIndex === 0 && strip.ladder.length === 0 && editable && (
             <span className="gc-res-ruler-hint">Click or pick a ladder</span>
           )}
         </div>
@@ -1106,10 +1106,12 @@ async function exportResultPng(
     ctx.textBaseline = 'middle';
     ctx.fillText(cond, leftW - 10, ry);
     data.lanes.forEach((lane, i) => {
+      const val = lane.conditions?.[cond] ?? (lane.isLadder ? '' : '−');
+      if (!val) return;
       const lx = leftW + laneX(data.lanes, i) * stageW;
       ctx.textAlign = 'center';
       ctx.fillStyle = '#0f172a';
-      ctx.fillText(lane.conditions?.[cond] || '−', lx, ry);
+      ctx.fillText(val, lx, ry);
     });
   });
 
@@ -1140,11 +1142,13 @@ async function exportResultPng(
     ctx.strokeRect(leftW, curY, stageW, sh);
 
     // Unit + ladder ticks on left
-    ctx.fillStyle = '#475569';
-    ctx.font = '700 11px ui-sans-serif, -apple-system, sans-serif';
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText(data.unit, leftW - 10, curY - 2);
+    if (s.ladder.length > 0) {
+      ctx.fillStyle = '#475569';
+      ctx.font = '700 11px ui-sans-serif, -apple-system, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(data.unit, leftW - 10, curY - 2);
+    }
 
     for (const m of s.ladder) {
       const my = curY + m.y * sh;
