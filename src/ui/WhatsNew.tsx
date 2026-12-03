@@ -1,7 +1,8 @@
-import { Blocks, Snowflake, Sparkles, TestTube } from 'lucide-react';
+import { Snowflake, Sparkles, TestTube } from 'lucide-react';
 import { ABOUT } from '../lib/about';
 import { navigate, useNotebook } from '../notebook/store';
 import { freezerPath } from '../stocks/freezerActions';
+import { FreezerDimsIcon, FreezerRackIcon } from '../stocks/VirtualFreezer3D';
 import { Dialog, openDialog } from './overlay';
 import freezerShowcase from './whats-new-freezer.webp';
 
@@ -101,7 +102,7 @@ function WhatsNewDialog({ onClose }: { onClose: () => void }) {
 
         <ul className="gc-whatsnew-list">
           <li>
-            <Snowflake className="gc-whatsnew-icon" aria-hidden="true" />
+            <FreezerRackIcon className="gc-whatsnew-icon" />
             <div>
               <strong>Slide out racks &amp; drawers in 3D</strong>
               <span>Pull out any stainless-steel rack, telescope drawers forward, and see which cryo-box slots are free at a glance.</span>
@@ -115,7 +116,7 @@ function WhatsNewDialog({ onClose }: { onClose: () => void }) {
             </div>
           </li>
           <li>
-            <Blocks className="gc-whatsnew-icon" aria-hidden="true" />
+            <FreezerDimsIcon className="gc-whatsnew-icon" />
             <div>
               <strong>Custom racks, drawers &amp; boxes per drawer</strong>
               <span>Choose the exact number of racks, shelves / drawers, and boxes per drawer when adding or editing a freezer.</span>

@@ -8,7 +8,7 @@
  * those. A notebook of one's own has one set of freezers: its space is '' throughout.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { Blocks, Box as BoxIcon, Lock, MoreHorizontal, Pencil, Plus, Snowflake, Trash2, ArrowRightLeft, TestTube } from 'lucide-react';
+import { Box as BoxIcon, Lock, MoreHorizontal, Pencil, Plus, Snowflake, Trash2, ArrowRightLeft, TestTube } from 'lucide-react';
 import { navigate, toast, useNotebook } from '../notebook/store';
 import type { DocMeta } from '../notebook/model';
 import { Dialog, MenuButton, confirmDialog, openDialog, promptDialog, type MenuItemSpec } from '../ui/overlay';
@@ -45,7 +45,7 @@ import {
 import { changeFreezers, freezerPath, loadFreezers, moveTubeTo, useFreezers, writeLocation } from './freezerActions';
 import { StockPicker } from './StockPicker';
 import { stockIcon } from './StocksPage';
-import { VirtualFreezer3D, type Stage3D } from './VirtualFreezer3D';
+import { View3DIcon, VirtualFreezer3D, type Stage3D } from './VirtualFreezer3D';
 
 /** The notebook's spaces: one, its own (''). */
 const SPACES = [''];
@@ -813,7 +813,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
           <>
             {viewMode === '2d' && !!freezers?.freezers.length && (
               <button type="button" className="btn btn-sm" onClick={() => setViewMode('3d')}>
-                <Blocks /> 3D freezer
+                <View3DIcon /> 3D freezer
               </button>
             )}
             {!readOnly && (
@@ -1003,7 +1003,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                   <div className="gc-box-head-actions">
                     {viewMode === '3d' && stage !== 'box' && (
                       <button type="button" className="btn btn-sm" onClick={() => show(box)}>
-                        <Blocks /> Open in 3D
+                        <View3DIcon /> Open in 3D
                       </button>
                     )}
                     {!readOnly && (
