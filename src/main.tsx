@@ -9,6 +9,7 @@ import './styles/editor.css';
 import './styles/sheet.css';
 import './styles/buffer.css';
 import './styles/plate.css';
+import './styles/result.css';
 import './styles/flow.css';
 import './styles/stocks.css';
 import './styles/history.css';

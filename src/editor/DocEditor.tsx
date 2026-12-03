@@ -9,6 +9,7 @@ import { AttachmentView, ImageView, IncludeView, RawView } from './views';
 import { SheetView } from '../sheet/SheetView';
 import { BufferView } from '../buffer/BufferView';
 import { PlateView } from '../plate/PlateView';
+import { ResultView } from '../result/ResultView';
 import { FlowView } from '../flow/FlowView';
 import { blockCommands, type InsertHandlers } from './commands';
 import { insertFiles } from './upload';
@@ -44,6 +45,7 @@ function buildExtensions(placeholder: string, commands: () => ReturnType<typeof 
       spreadsheet: () => ReactNodeViewRenderer(SheetView, { stopEvent: stopAllButDrag }),
       buffer: () => ReactNodeViewRenderer(BufferView, { stopEvent: stopAllButDrag }),
       plate: () => ReactNodeViewRenderer(PlateView, { stopEvent: stopAllButDrag }),
+      result: () => ReactNodeViewRenderer(ResultView, { stopEvent: stopAllButDrag }),
       flow: () => ReactNodeViewRenderer(FlowView, { stopEvent: stopAllButDrag }),
       attachment: () => ReactNodeViewRenderer(AttachmentView),
       image: () => ReactNodeViewRenderer(ImageView),

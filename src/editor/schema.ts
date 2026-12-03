@@ -14,6 +14,7 @@ import { normalizeSheet, type SheetData } from '../sheet/model';
 import { toDelimited } from '../sheet/tsv';
 import { bufferTable, normalizeBuffer, type BufferData } from '../buffer/calc';
 import { normalizePlate, plateTable, type PlateData } from '../plate/model';
+import { normalizeResult, resultTable, type ResultData } from '../result/model';
 import { normalizeFlow, type FlowData } from '../flow/model';
 
 // ───────────── Spreadsheet (Excel-like table) ─────────────
@@ -149,6 +150,43 @@ export const Plate = Node.create({
   },
   renderText({ node }) {
     return toDelimited(plateTable(normalizePlate(node.attrs.data as PlateData)));
+  },
+});
+
+// ───────────── Result figure (gel / Western blot lanes, ladder & bands) ─────────────
+
+export const Result = Node.create({
+  name: 'result',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: false,
+  isolating: true,
+  addAttributes() {
+    return {
+      data: {
+        default: null,
+        parseHTML: (el) => {
+          try {
+            return normalizeResult(JSON.parse((el as HTMLElement).getAttribute('data-result') || 'null') as ResultData);
+          } catch {
+            return normalizeResult(null);
+          }
+        },
+        renderHTML: () => ({}),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-result]' }];
+  },
+  renderHTML({ node }) {
+    const d = normalizeResult(node.attrs.data as ResultData);
+    const rows = resultTable(d).map((row, r) => ['tr', {}, ...row.map((v) => [r === 0 ? 'th' : 'td', {}, v])]);
+    return ['div', { 'data-result': JSON.stringify(d) }, ['table', {}, ['tbody', {}, ...rows]]] as DOMOutputSpec;
+  },
+  renderText({ node }) {
+    return toDelimited(resultTable(normalizeResult(node.attrs.data as ResultData)));
   },
 });
 
@@ -502,7 +540,18 @@ export const Reminder = Node.create({
 });
 
 export type NodeViewKey =
-  'codeBlock' | 'spreadsheet' | 'buffer' | 'plate' | 'flow' | 'attachment' | 'image' | 'include' | 'rawBlock' | 'reminder' | 'calendarWeek';
+  | 'codeBlock'
+  | 'spreadsheet'
+  | 'buffer'
+  | 'plate'
+  | 'result'
+  | 'flow'
+  | 'attachment'
+  | 'image'
+  | 'include'
+  | 'rawBlock'
+  | 'reminder'
+  | 'calendarWeek';
 export type NodeViews = Partial<Record<NodeViewKey, () => NodeViewRenderer>>;
 
 /** Extensions that define the document schema. Node views (UI) can be attached by the editor. */
@@ -537,6 +586,7 @@ export function schemaExtensions(views: NodeViews = {}): Extensions {
     v(Spreadsheet, 'spreadsheet'),
     v(Buffer, 'buffer'),
     v(Plate, 'plate'),
+    v(Result, 'result'),
     v(Flow, 'flow'),
     v(Attachment, 'attachment'),
     v(ImageBlock, 'image'),

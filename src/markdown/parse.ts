@@ -23,6 +23,7 @@ import { CELL_COLORS, normalizeSheet, type SheetData } from '../sheet/model';
 import { extname, isRelativeFileLink, safeDecode } from '../lib/path';
 import { bufferFromTable } from '../buffer/calc';
 import { normalizePlate, plateFromTable } from '../plate/model';
+import { normalizeResult, resultFromTable } from '../result/model';
 import { flowFromItems } from '../flow/model';
 import { REMINDER_RE } from '../reminders/model';
 import { normalizeAnnotations } from '../editor/annotations';
@@ -406,6 +407,23 @@ function assaycraftRule(state: StateCore) {
         else out.push(b.token('plate', normalizePlate({ ...gc.data, wells: {} })));
         continue;
       }
+      if (gc?.type === 'result') {
+        tableMeta = null;
+        bufferMeta = null;
+        plateMeta = null;
+        let res = normalizeResult(gc.data);
+        if (src[i + 1]?.type === 'paragraph_open' && src[i + 2]?.type === 'inline' && src[i + 3]?.type === 'paragraph_close') {
+          const pBlocks = paragraphBlocks(b, src[i + 2]);
+          if (pBlocks && pBlocks.every((tok) => tok.type === 'image_block')) i += 3;
+        }
+        if (src[i + 1]?.type === 'table_open') {
+          const { rows, end } = collectTable(src, i + 1);
+          res = resultFromTable(rows, res as unknown as Record<string, unknown>);
+          i = end;
+        }
+        out.push(b.token('result', res));
+        continue;
+      }
       if (gc?.type === 'flow') {
         tableMeta = null;
         bufferMeta = null;
@@ -502,6 +520,7 @@ function getParser(): MarkdownParser {
     spreadsheet: { node: 'spreadsheet', getAttrs: (tok) => ({ data: tok.meta }) },
     buffer: { node: 'buffer', getAttrs: (tok) => ({ data: tok.meta }) },
     plate: { node: 'plate', getAttrs: (tok) => ({ data: tok.meta }) },
+    result: { node: 'result', getAttrs: (tok) => ({ data: tok.meta }) },
     flow: { node: 'flow', getAttrs: (tok) => ({ data: tok.meta }) },
     attachment: { node: 'attachment', getAttrs: (tok) => tok.meta as Record<string, unknown> },
     include: { node: 'include', getAttrs: (tok) => tok.meta as Record<string, unknown> },
