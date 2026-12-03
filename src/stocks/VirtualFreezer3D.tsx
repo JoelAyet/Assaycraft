@@ -815,9 +815,9 @@ function makeLidReferenceCardCanvas(box: Box, docs: Record<string, DocMeta>, sel
   return c;
 }
 
-function tubeCapColor(stockKind: string | undefined, isPrivate: boolean): [number, number, number, number] {
+function tubeCapColor(stockKind: unknown, isPrivate: boolean): [number, number, number, number] {
   if (isPrivate) return [0.38, 0.44, 0.53, 1];
-  const k = (stockKind ?? '').toLowerCase();
+  const k = typeof stockKind === 'string' ? stockKind.toLowerCase() : '';
   if (k.includes('plasmid') || k.includes('dna')) return [0.16, 0.46, 0.92, 1];
   if (k.includes('glycerol') || k.includes('strain') || k.includes('cell')) return [0.08, 0.62, 0.43, 1];
   if (k.includes('primer') || k.includes('oligo') || k.includes('rna')) return [0.52, 0.28, 0.88, 1];
