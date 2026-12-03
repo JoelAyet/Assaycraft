@@ -27,6 +27,7 @@ import { notebookNeedsConnection, useOfflineState } from '../lib/offline';
 import { Logo } from './Sidebar';
 import { PageHead, PhoneBar } from './PageHeader';
 import { startTour } from './Tour';
+import { openWhatsNew } from './WhatsNew';
 
 const EXAMPLE_NOUN: Record<string, [string, string]> = {
   entry: ['entry', 'entries'],
@@ -460,6 +461,9 @@ export function SettingsPage() {
                 </a>
               </p>
               <div className="gc-about-links">
+                <button className="btn btn-sm" onClick={openWhatsNew}>
+                  <Sparkles /> What’s new
+                </button>
                 <button className="btn btn-sm" onClick={startTour}>
                   <Compass /> Take the tour
                 </button>

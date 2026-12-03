@@ -18,6 +18,7 @@ import {
   TEMPERATURES,
   addBox,
   addFreezer,
+  boxesPerDrawerOf,
   capacity,
   filled,
   firstFree,
@@ -27,6 +28,7 @@ import {
   posName,
   putTube,
   rackOf,
+  racksOfFreezer,
   removeBox,
   removeFreezer,
   renameSlots,
@@ -203,12 +205,25 @@ function Row({ r, children }: { r: number; children: ReactNode }) {
 function FreezerDialog({ freezer, close, onSave }: { freezer?: Freezer; close: () => void; onSave: (f: Omit<Freezer, 'id'>) => Promise<void> }) {
   const [name, setName] = useState(freezer?.name ?? '');
   const [temp, setTemp] = useState(freezer?.temp ?? '−80 °C');
-  const [shelves, setShelves] = useState(String(freezer?.shelves ?? 5));
+  const [racks, setRacks] = useState(String(racksOfFreezer(freezer)));
+  const [shelves, setShelves] = useState(String(freezer?.shelves ?? 4));
+  const [boxesPerDrawer, setBoxesPerDrawer] = useState(String(boxesPerDrawerOf(freezer)));
   const [busy, setBusy] = useState(false);
+
+  const nRacks = Math.min(12, Math.max(1, Math.round(Number(racks)) || 4));
+  const nShelves = Math.min(20, Math.max(1, Math.round(Number(shelves)) || 4));
+  const nBoxes = Math.min(12, Math.max(1, Math.round(Number(boxesPerDrawer)) || 4));
+
   const save = async () => {
     setBusy(true);
     try {
-      await onSave({ name: name.trim() || `${temp} freezer`, temp: temp.trim(), shelves: Math.min(20, Math.max(1, Number(shelves) || 1)) });
+      await onSave({
+        name: name.trim() || `${temp} freezer`,
+        temp: temp.trim(),
+        racks: nRacks,
+        shelves: nShelves,
+        boxesPerDrawer: nBoxes,
+      });
       close();
     } catch (err) {
       toast(`Could not save the freezer: ${(err as Error).message}`, 'error');
@@ -258,11 +273,32 @@ function FreezerDialog({ freezer, close, onSave }: { freezer?: Freezer; close: (
             ))}
           </datalist>
         </div>
-        <div className="field">
-          <label htmlFor="fz-shelves">Shelves</label>
-          <input id="fz-shelves" className="input" type="number" min={1} max={20} value={shelves} onChange={(e) => setShelves(e.target.value)} />
-          <span className="field-hint">Or racks: numbered from the top.</span>
+        <div className="gc-freezer-dims">
+          <div className="field">
+            <label htmlFor="fz-racks">Racks</label>
+            <input id="fz-racks" className="input" type="number" min={1} max={12} value={racks} onChange={(e) => setRacks(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="fz-shelves">Shelves / drawers</label>
+            <input id="fz-shelves" className="input" type="number" min={1} max={20} value={shelves} onChange={(e) => setShelves(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="fz-boxes">Boxes per drawer</label>
+            <input
+              id="fz-boxes"
+              className="input"
+              type="number"
+              min={1}
+              max={12}
+              value={boxesPerDrawer}
+              onChange={(e) => setBoxesPerDrawer(e.target.value)}
+            />
+          </div>
         </div>
+        <span className="field-hint">
+          {nRacks} {nRacks === 1 ? 'rack' : 'racks'} × {nShelves} {nShelves === 1 ? 'drawer' : 'drawers'} × {nBoxes}{' '}
+          {nBoxes === 1 ? 'box' : 'boxes'} per drawer ({nRacks * nShelves * nBoxes} box slots total).
+        </span>
         <button type="submit" hidden />
       </form>
     </Dialog>
@@ -287,9 +323,13 @@ function BoxDialog({
   const [freezer, setFreezer] = useState(box?.freezer ?? at?.freezer ?? freezers.freezers[0]?.id ?? '');
   const [shelf, setShelf] = useState(box?.shelf ?? at?.shelf ?? 1);
   const [rack, setRack] = useState(box ? rackOf(box) : (at?.rack ?? 1));
+  const [depth, setDepth] = useState<number>(box?.depth ?? at?.depth ?? 0);
   const [size, setSize] = useState(0);
   const [busy, setBusy] = useState(false);
-  const shelves = freezers.freezers.find((f) => f.id === freezer)?.shelves ?? 1;
+  const chosenFreezer = freezers.freezers.find((f) => f.id === freezer);
+  const shelves = chosenFreezer?.shelves ?? 1;
+  const maxRacks = Math.max(racksOfFreezer(chosenFreezer), box ? rackOf(box) : 1, at?.rack ?? 1);
+  const maxBoxes = Math.max(boxesPerDrawerOf(chosenFreezer), box?.depth ?? 1, at?.depth ?? 1);
   const save = async () => {
     setBusy(true);
     try {
@@ -297,8 +337,8 @@ function BoxDialog({
         name: name.trim() || 'Box',
         freezer,
         shelf: Math.min(shelf, shelves),
-        rack,
-        depth: box?.depth ?? at?.depth,
+        rack: Math.min(rack, maxRacks),
+        depth: depth >= 1 ? Math.min(depth, maxBoxes) : undefined,
         rows: BOX_SIZES[size].rows,
         cols: BOX_SIZES[size].cols,
       });
@@ -345,7 +385,17 @@ function BoxDialog({
             ))}
           </select>
         </div>
-        <div className="gc-form-row">
+        <div className="gc-freezer-dims">
+          <div className="field">
+            <label htmlFor="bx-rack">Rack</label>
+            <select id="bx-rack" className="input" value={Math.min(rack, maxRacks)} onChange={(e) => setRack(Number(e.target.value))}>
+              {Array.from({ length: maxRacks }, (_, i) => (
+                <option key={i} value={i + 1}>
+                  Rack {i + 1}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="field">
             <label htmlFor="bx-shelf">Shelf</label>
             <select id="bx-shelf" className="input" value={Math.min(shelf, shelves)} onChange={(e) => setShelf(Number(e.target.value))}>
@@ -357,11 +407,12 @@ function BoxDialog({
             </select>
           </div>
           <div className="field">
-            <label htmlFor="bx-rack">Rack</label>
-            <select id="bx-rack" className="input" value={rack} onChange={(e) => setRack(Number(e.target.value))}>
-              {Array.from({ length: 8 }, (_, i) => (
+            <label htmlFor="bx-depth">Drawer slot</label>
+            <select id="bx-depth" className="input" value={depth > maxBoxes ? maxBoxes : depth} onChange={(e) => setDepth(Number(e.target.value))}>
+              <option value={0}>Next free</option>
+              {Array.from({ length: maxBoxes }, (_, i) => (
                 <option key={i} value={i + 1}>
-                  Rack {i + 1}
+                  {i === 0 ? '1 · front' : `Slot ${i + 1}`}
                 </option>
               ))}
             </select>
@@ -706,7 +757,9 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
             box={b}
             close={close}
             onSave={async (p) => {
-              await changeFreezers(space, (x) => updateBox(x, b.id, { name: p.name, freezer: p.freezer, shelf: p.shelf, rack: p.rack }));
+              await changeFreezers(space, (x) =>
+                updateBox(x, b.id, { name: p.name, freezer: p.freezer, shelf: p.shelf, rack: p.rack, depth: p.depth }),
+              );
               setActiveFreezerId(p.freezer);
               setOpenShelf(p.shelf);
               setOpenRack(p.rack);
@@ -856,7 +909,9 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                         <Snowflake />
                         <span className="gc-freezer-unit-name">
                           <strong>{f.name}</strong>
-                          {f.temp && <small>{f.temp}</small>}
+                          <small>
+                            {[f.temp, `${racksOfFreezer(f)}×${f.shelves}×${boxesPerDrawerOf(f)}`].filter(Boolean).join(' · ')}
+                          </small>
                         </span>
                       </button>
                       {!readOnly && (

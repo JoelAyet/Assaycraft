@@ -3555,3 +3555,114 @@ button.gc-save {
 button.gc-save:hover {
   text-decoration: underline;
 }
+
+/* ── What's New dialog & Welcome announcement pill ── */
+.gc-welcome-whatsnew {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin-bottom: 14px;
+  padding: 4px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  border-radius: 999px;
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.gc-welcome-whatsnew:hover {
+  border-color: var(--accent);
+}
+.gc-welcome-whatsnew svg {
+  width: 13.5px;
+  height: 13.5px;
+  flex: none;
+}
+
+.gc-whatsnew {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.gc-whatsnew-hero {
+  margin: 0;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background-color: #f3eee5;
+}
+.gc-whatsnew-hero img {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: cover;
+}
+.gc-whatsnew-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gc-whatsnew-badge {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.gc-whatsnew-head h3 {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.gc-whatsnew-head p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.gc-whatsnew-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gc-whatsnew-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-subtle);
+}
+.gc-whatsnew-icon {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  color: var(--accent-text);
+}
+.gc-whatsnew-list li div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.gc-whatsnew-list li strong {
+  font-size: 13.5px;
+  font-weight: 620;
+  color: var(--text);
+}
+.gc-whatsnew-list li span {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}

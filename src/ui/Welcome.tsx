@@ -10,6 +10,7 @@ import {
   Loader2,
   ScanLine,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -42,6 +43,7 @@ import { formatRelative } from '../lib/dates';
 import { ABOUT } from '../lib/about';
 import { pickFiles } from '../lib/download';
 import { maybeStartTour } from './Tour';
+import { maybeShowWhatsNew, openWhatsNew } from './WhatsNew';
 import { openConnectComputer } from './ConnectComputer';
 import { syncSupported } from '../sync/manager';
 import { LabCycle } from './LabCycle';
@@ -105,6 +107,7 @@ export function Welcome() {
         }
       }
       if (await openNotebook(vault, { seed })) maybeStartTour();
+      else maybeShowWhatsNew();
     });
 
   const openBrowser = () =>
@@ -118,6 +121,7 @@ export function Welcome() {
       if (!name) return;
       const vault = await createBrowserVault(name);
       if (await openNotebook(vault, { seed })) maybeStartTour();
+      else maybeShowWhatsNew();
     });
 
   const openZip = () =>
@@ -126,6 +130,7 @@ export function Welcome() {
       if (!file) return;
       const n = await openZipNotebook(file, createBrowserVault);
       toast(`Opened “${file.name}” (${n} files) as a notebook in this browser.`, 'success');
+      maybeShowWhatsNew();
     });
 
   const openFolderCopy = () =>
@@ -134,6 +139,7 @@ export function Welcome() {
       if (!files.length) return;
       const n = await openFolderCopyNotebook(files, createBrowserVault);
       toast(`Copied the notebook (${n} files) into this browser. To update the folder, export a .zip and unpack it there.`, 'success');
+      maybeShowWhatsNew();
     });
 
   const reopen = (nb: KnownNotebook) =>
@@ -151,7 +157,8 @@ export function Welcome() {
           else toast('Could not open the notebook.', 'error');
           return;
         }
-        await openNotebook(vault, { gen });
+        const created = await openNotebook(vault, { gen });
+        if (!created) maybeShowWhatsNew();
       } catch (err) {
         if (!isOpenCurrent(gen)) return;
         if (nb.kind === 'folder' && isNotFound(err)) {
@@ -170,6 +177,7 @@ export function Welcome() {
       setFolderError(null);
       refresh();
       await openNotebook(vault, { seed: false });
+      maybeShowWhatsNew();
     });
 
   const remove = (nb: KnownNotebook) =>
@@ -219,6 +227,9 @@ export function Welcome() {
 
         <section className="gc-welcome-hero">
           <div>
+            <button type="button" className="gc-welcome-whatsnew" onClick={openWhatsNew}>
+              <Sparkles /> New in v{ABOUT.version} · 3D Virtual Freezers
+            </button>
             <h2 className="gc-welcome-title">
               The lab notebook
               <br />

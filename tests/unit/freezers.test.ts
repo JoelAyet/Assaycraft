@@ -128,4 +128,18 @@ describe('freezers', () => {
     expect('depth' in backToOne.boxes[2]).toBe(false);
     expect(rackOf(backToOne.boxes[2])).toBe(1);
   });
+
+  it('configure racks, drawers and boxes per drawer on a freezer and clamp boxes when shrunk', () => {
+    let f = addFreezer(emptyFreezers(), { id: 'f2', name: '−80 °C B', temp: '−80 °C', racks: 6, shelves: 5, boxesPerDrawer: 3 });
+    expect(f.freezers[0]).toEqual({ id: 'f2', name: '−80 °C B', temp: '−80 °C', shelves: 5, racks: 6, boxesPerDrawer: 3 });
+    f = addBox(f, { id: 'b9', name: 'Deep box', freezer: 'f2', shelf: 5, rack: 6, depth: 3, rows: 9, cols: 9, slots: {} });
+    expect(parseFreezers(formatFreezers(f))).toEqual(f);
+    expect(drawerSlots(f.boxes, f.freezers[0].boxesPerDrawer).map((b) => b?.id ?? null)).toEqual([null, null, 'b9']);
+
+    // Shrinking racks, shelves and boxes per drawer moves existing boxes inward and omits default 4s.
+    const shrunk = updateFreezer(f, 'f2', { racks: 4, shelves: 3, boxesPerDrawer: 2 });
+    expect('racks' in shrunk.freezers[0]).toBe(false);
+    expect(shrunk.freezers[0].boxesPerDrawer).toBe(2);
+    expect(shrunk.boxes[0]).toMatchObject({ shelf: 3, rack: 4, depth: 2 });
+  });
 });

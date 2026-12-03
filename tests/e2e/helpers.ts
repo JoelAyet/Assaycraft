@@ -17,6 +17,7 @@ export async function skipTour(page: Page) {
   await page.addInitScript(() => {
     try {
       localStorage.setItem('assaycraft:tourDone', '1');
+      localStorage.setItem('assaycraft:whatsNewSeen', '1.2');
     } catch {
       /* file:// pages may have no storage */
     }

@@ -1329,3 +1329,14 @@
 .gc-place .gc-box-grid {
   width: min(100%, calc(26px + var(--cols) * 42px));
 }
+
+.gc-freezer-dims {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 560px) {
+  .gc-freezer-dims {
+    grid-template-columns: 1fr;
+  }
+}

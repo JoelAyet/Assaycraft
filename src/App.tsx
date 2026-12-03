@@ -16,6 +16,7 @@ import { CardPeek } from './ui/CardPeek';
 import { CommandPalette } from './ui/CommandPalette';
 import { ContextMenuHost, DialogHost } from './ui/overlay';
 import { TourHost } from './ui/Tour';
+import { maybeShowWhatsNew } from './ui/WhatsNew';
 import { TooltipHost } from './ui/Tooltip';
 import { openNewEntryDialog } from './ui/NewEntryDialog';
 
@@ -175,14 +176,22 @@ async function autoOpen() {
   let gen = 0;
   try {
     const [last] = await listKnownNotebooks();
-    if (!last) return;
+    if (!last) {
+      try {
+        if (localStorage.getItem('assaycraft:tourDone')) maybeShowWhatsNew();
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
     gen = beginOpening({ id: last.id, name: last.name });
     const vault = await reopenNotebook(last, false);
     if (!vault || !isOpenCurrent(gen)) {
       vault?.close?.();
       return;
     }
-    await openNotebook(vault, { gen });
+    const created = await openNotebook(vault, { gen });
+    if (!created) maybeShowWhatsNew();
   } catch (err) {
     console.warn('Auto-open failed', err);
   } finally {

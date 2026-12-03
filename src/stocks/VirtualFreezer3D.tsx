@@ -9,13 +9,13 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { Blocks, ChevronLeft, HelpCircle, Plus, RotateCcw, Table2 } from 'lucide-react';
 import type { DocMeta } from '../notebook/model';
 import {
-  BOXES_PER_DRAWER,
-  RACKS_PER_SHELF,
+  boxesPerDrawerOf,
   capacity,
   drawerSlots,
   filled,
   posName,
   rackOf,
+  racksOfFreezer,
   rowName,
   type Box,
   type Freezer,
@@ -554,10 +554,10 @@ function makeDrawerLabelCanvas(drawerNum: number, slotOccupied: boolean[], activ
   ctx.fillStyle = '#333824';
   ctx.fillText(`${taken}/${slotOccupied.length}`, c.width - 28, 32);
 
-  // 4 mini box-slot indicators along the bottom (blue filled when occupied, dashed when free)
-  const n = Math.min(6, Math.max(4, slotOccupied.length));
-  const gap = 14;
-  const totalW = Math.min(340, c.width - 60);
+  // Mini box-slot indicators along the bottom (blue filled when occupied, dashed when free)
+  const n = Math.min(12, Math.max(1, slotOccupied.length));
+  const gap = n > 6 ? 7 : 14;
+  const totalW = Math.min(n > 6 ? 430 : 340, c.width - 60);
   const w = (totalW - gap * (n - 1)) / n;
   const h = 42;
   const y = 132;
@@ -875,7 +875,11 @@ export function VirtualFreezer3D({
   const [webglReady, setWebglReady] = useState(true);
 
   const unitBoxes = useMemo(() => boxes.filter((b) => b.freezer === activeFreezer.id), [boxes, activeFreezer.id]);
-  const rackCount = useMemo(() => Math.max(RACKS_PER_SHELF, ...unitBoxes.map(rackOf)), [unitBoxes]);
+  const rackCount = useMemo(() => Math.max(racksOfFreezer(activeFreezer), ...unitBoxes.map(rackOf)), [activeFreezer, unitBoxes]);
+  const boxesPerDrawer = useMemo(
+    () => Math.max(boxesPerDrawerOf(activeFreezer), ...unitBoxes.map((b) => b.depth ?? 0)),
+    [activeFreezer, unitBoxes],
+  );
 
   // Latest props ref so the animation loop never restarts or loses WebGL context
   const stateRef = useRef({
@@ -890,6 +894,7 @@ export function VirtualFreezer3D({
     readOnly,
     rackOnly,
     rackCount,
+    boxesPerDrawer,
     onChangeStage,
     onSelectPos,
     onRequestPutTube,
@@ -907,6 +912,7 @@ export function VirtualFreezer3D({
     readOnly,
     rackOnly,
     rackCount,
+    boxesPerDrawer,
     onChangeStage,
     onSelectPos,
     onRequestPutTube,
@@ -1157,6 +1163,9 @@ export function VirtualFreezer3D({
         goalTY = 1.24;
         goalTZ = -0.25;
       }
+      const sizeScale = Math.max(1, st.rackCount / 4.2, st.boxesPerDrawer / 4.3);
+      if (st.stage !== 'box' && !st.rackOnly) goalDist *= sizeScale;
+      else if (st.rackOnly) goalDist *= Math.max(1, st.boxesPerDrawer / 4.3);
       if (cssW < 620) goalDist *= 1.18;
 
       const nextYaw = damp(anim.camYaw, goalYaw + anim.yawOffset, 12, dt);
@@ -1192,7 +1201,7 @@ export function VirtualFreezer3D({
         anim.targetY + anim.camDist * Math.sin(anim.camPitch),
         anim.targetZ + anim.camDist * Math.cos(anim.camYaw) * Math.cos(anim.camPitch),
       ];
-      const proj = mat4Perspective((29 * Math.PI) / 180, cssW / cssH, 0.15, 36);
+      const proj = mat4Perspective((29 * Math.PI) / 180, cssW / cssH, 0.15, 42);
       const view = mat4LookAt(eye, [anim.targetX, anim.targetY, anim.targetZ], [0, 1, 0]);
       const vp = mat4Mul(proj, view);
       anim.invVP = mat4Invert(vp);
@@ -1211,7 +1220,7 @@ export function VirtualFreezer3D({
       gl.uniform3f(loc.uCamPos, eye[0], eye[1], eye[2]);
 
       // Curved white lab-floor horizon disc + crisp dark ink border arc
-      const floorScale = st.stage === 'box' ? 14.5 : 13.8;
+      const floorScale = st.stage === 'box' ? 14.5 : Math.max(13.8, 13.8 * sizeScale);
       const floorModel = mat4TRS(0.3, 0, 0.8, floorScale, 1, floorScale);
       drawMesh(floor.disc, floorModel, isDark ? [0.165, 0.185, 0.22, 1] : [0.935, 0.942, 0.955, 1]);
       drawMesh(floor.rim, floorModel, outlineInk, { mode: 2 });
@@ -1379,12 +1388,13 @@ export function VirtualFreezer3D({
         // ════════════════════════════════════════════════════════════════
         // SCENE A: 3D FREEZER CABINET + SLIDING RACKS + TELESCOPING DRAWERS (image.png & image_2.png)
         // ════════════════════════════════════════════════════════════════
-        const shelves = Math.min(8, Math.max(1, st.activeFreezer.shelves));
-        const numRacks = Math.min(8, Math.max(1, st.rackCount));
+        const shelves = Math.min(12, Math.max(1, st.activeFreezer.shelves));
+        const numRacks = Math.min(12, Math.max(1, st.rackCount));
+        const bpd = Math.min(12, Math.max(1, st.boxesPerDrawer));
 
         const rackW = 0.43;
         const rackGap = 0.035;
-        const rackLen = 1.66;
+        const rackLen = Math.min(2.40, Math.max(0.96, 0.415 * bpd));
         const drawerH = Math.min(0.37, 1.50 / shelves);
         const headerH = 0.15;
         const rackH = shelves * drawerH + headerH + 0.05;
@@ -1582,10 +1592,10 @@ export function VirtualFreezer3D({
               hint: `Rack ${r} · ${rackBoxes.length} ${rackBoxes.length === 1 ? 'box' : 'boxes'} — click to slide out`,
             });
           } else {
-            // Depth slot markers along bottom-left of the pulled-out rack: "1 · front", "2", "3", "4" (image.png)
-            const slotPitch = (rackLen - 0.12) / BOXES_PER_DRAWER;
-            for (let si = 0; si < BOXES_PER_DRAWER; si++) {
-              // Slot 1 is frontmost (zFront - 0.5*slotPitch), Slot 4 is backmost
+            // Depth slot markers along bottom-left of the pulled-out rack: "1 · front", "2", … (image.png)
+            const slotPitch = (rackLen - 0.12) / bpd;
+            for (let si = 0; si < bpd; si++) {
+              // Slot 1 is frontmost (zFront - 0.5*slotPitch), Slot bpd is backmost
               const sz = zFront - 0.06 - (si + 0.5) * slotPitch;
               pills.push({
                 pos: [rx - rackW / 2 - 0.08, rackBaseY - 0.06, sz],
@@ -1605,7 +1615,7 @@ export function VirtualFreezer3D({
 
             const dyBottom = rackBaseY + (shelves - d) * drawerH + 0.018;
             const dFaceH = drawerH - 0.026;
-            const dPullZ = anim.drawerPull[dKey] * 0.88;
+            const dPullZ = anim.drawerPull[dKey] * Math.min(1.25, rackLen * 0.53);
             const dzBack = zBack + 0.03 + dPullZ;
             const dzFront = zFront + 0.012 + dPullZ;
             const dzMid = (dzBack + dzFront) / 2;
@@ -1644,7 +1654,7 @@ export function VirtualFreezer3D({
             );
 
             const dBoxes = rackBoxes.filter((b) => b.shelf === d);
-            const slots = drawerSlots(dBoxes);
+            const slots = drawerSlots(dBoxes, bpd);
             const activeSlot = st.activeBox ? slots.findIndex((b) => b?.id === st.activeBox?.id) : -1;
             const occSig = slots.map((b) => (b ? '1' : '0')).join('');
             const dTex = getTex(`drawer:${d}:${occSig}:${activeSlot}`, () =>
@@ -1664,7 +1674,7 @@ export function VirtualFreezer3D({
                 max: [rx + rackW / 2, dyBottom + dFaceH, dzFront + 0.07],
                 hint: isDrawerOut
                   ? `Drawer ${d} (Shelf ${d}) — click to push back in`
-                  : `Drawer ${d} (Shelf ${d}) · ${dBoxes.length}/${BOXES_PER_DRAWER} boxes — click to pull out`,
+                  : `Drawer ${d} (Shelf ${d}) · ${dBoxes.length}/${bpd} boxes — click to pull out`,
               });
               // Side rail of an un-pulled drawer also pulls that drawer out when clicked
               if (!isDrawerOut) {
@@ -1674,14 +1684,14 @@ export function VirtualFreezer3D({
                   shelf: d,
                   min: [rx - rackW / 2, dyBottom, zBack + 0.04],
                   max: [rx + rackW / 2, dyBottom + dFaceH, dzFront - 0.05],
-                  hint: `Drawer ${d} (Shelf ${d}) · ${dBoxes.length}/${BOXES_PER_DRAWER} boxes — click to pull out`,
+                  hint: `Drawer ${d} (Shelf ${d}) · ${dBoxes.length}/${bpd} boxes — click to pull out`,
                 });
               }
             }
 
             // ── Cryo Boxes (and Ghost Empty Slots) inside Drawer d ──
             if (isRackOut || anim.rackPull[r] > 0.04) {
-              const slotCount = Math.min(BOXES_PER_DRAWER, slots.length);
+              const slotCount = Math.min(12, slots.length);
               const pitch = (dLen - 0.08) / slotCount;
               const bw = rackW - 0.085;
               const bd = pitch - 0.032;
