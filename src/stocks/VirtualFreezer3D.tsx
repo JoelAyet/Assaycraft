@@ -6,7 +6,7 @@
  *   4. 3D open cryo box with tilted hinged reference-grid lid, white 3D cell dividers, A…I / 1…9 pills & 3D cryotubes
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
-import { Archive, ChevronLeft, Grid2x2, HelpCircle, Plus, RotateCcw } from 'lucide-react';
+import { Blocks, ChevronLeft, HelpCircle, Plus, RotateCcw, Table2 } from 'lucide-react';
 import type { DocMeta } from '../notebook/model';
 import {
   BOXES_PER_DRAWER,
@@ -45,14 +45,15 @@ export interface VirtualFreezer3DProps {
 // ───────────── Minimal 3D Math (Column-Major Mat4 & Raycasting) ─────────────
 
 type Vec3 = [number, number, number];
+type Mat4 = Float32Array<ArrayBuffer>;
 
-function mat4Identity(): Float32Array {
+function mat4Identity(): Mat4 {
   const m = new Float32Array(16);
   m[0] = m[5] = m[10] = m[15] = 1;
   return m;
 }
 
-function mat4Mul(a: Float32Array, b: Float32Array): Float32Array {
+function mat4Mul(a: Mat4, b: Mat4): Mat4 {
   const out = new Float32Array(16);
   for (let c = 0; c < 4; c++) {
     for (let r = 0; r < 4; r++) {
@@ -66,7 +67,7 @@ function mat4Mul(a: Float32Array, b: Float32Array): Float32Array {
   return out;
 }
 
-function mat4Perspective(fovRad: number, aspect: number, near: number, far: number): Float32Array {
+function mat4Perspective(fovRad: number, aspect: number, near: number, far: number): Mat4 {
   const f = 1 / Math.tan(fovRad / 2);
   const nf = 1 / (near - far);
   const out = new Float32Array(16);
@@ -78,7 +79,7 @@ function mat4Perspective(fovRad: number, aspect: number, near: number, far: numb
   return out;
 }
 
-function mat4LookAt(eye: Vec3, center: Vec3, up: Vec3): Float32Array {
+function mat4LookAt(eye: Vec3, center: Vec3, up: Vec3): Mat4 {
   let zx = eye[0] - center[0];
   let zy = eye[1] - center[1];
   let zz = eye[2] - center[2];
@@ -116,7 +117,7 @@ function mat4LookAt(eye: Vec3, center: Vec3, up: Vec3): Float32Array {
   return out;
 }
 
-function mat4TRS(tx: number, ty: number, tz: number, sx: number, sy: number, sz: number): Float32Array {
+function mat4TRS(tx: number, ty: number, tz: number, sx: number, sy: number, sz: number): Mat4 {
   const m = new Float32Array(16);
   m[0] = sx;
   m[5] = sy;
@@ -128,11 +129,11 @@ function mat4TRS(tx: number, ty: number, tz: number, sx: number, sy: number, sz:
   return m;
 }
 
-function mat4Translate(tx: number, ty: number, tz: number): Float32Array {
+function mat4Translate(tx: number, ty: number, tz: number): Mat4 {
   return mat4TRS(tx, ty, tz, 1, 1, 1);
 }
 
-function mat4RotateX(rad: number): Float32Array {
+function mat4RotateX(rad: number): Mat4 {
   const c = Math.cos(rad);
   const s = Math.sin(rad);
   const m = mat4Identity();
@@ -143,7 +144,7 @@ function mat4RotateX(rad: number): Float32Array {
   return m;
 }
 
-function mat4RotateY(rad: number): Float32Array {
+function mat4RotateY(rad: number): Mat4 {
   const c = Math.cos(rad);
   const s = Math.sin(rad);
   const m = mat4Identity();
@@ -154,7 +155,7 @@ function mat4RotateY(rad: number): Float32Array {
   return m;
 }
 
-function mat4RotateZ(rad: number): Float32Array {
+function mat4RotateZ(rad: number): Mat4 {
   const c = Math.cos(rad);
   const s = Math.sin(rad);
   const m = mat4Identity();
@@ -165,7 +166,7 @@ function mat4RotateZ(rad: number): Float32Array {
   return m;
 }
 
-function mat4Invert(m: Float32Array): Float32Array | null {
+function mat4Invert(m: Mat4): Mat4 | null {
   const inv = new Float32Array(16);
   inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
   inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
@@ -190,7 +191,7 @@ function mat4Invert(m: Float32Array): Float32Array | null {
   return inv;
 }
 
-function projectToScreen(vp: Float32Array, p: Vec3, width: number, height: number): { x: number; y: number; visible: boolean } {
+function projectToScreen(vp: Mat4, p: Vec3, width: number, height: number): { x: number; y: number; visible: boolean } {
   const x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
   const y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
   const z = vp[2] * p[0] + vp[6] * p[1] + vp[10] * p[2] + vp[14];
@@ -206,7 +207,7 @@ function projectToScreen(vp: Float32Array, p: Vec3, width: number, height: numbe
   };
 }
 
-function unprojectPoint(invVP: Float32Array, ndcX: number, ndcY: number, ndcZ: number): Vec3 {
+function unprojectPoint(invVP: Mat4, ndcX: number, ndcY: number, ndcZ: number): Vec3 {
   const x = invVP[0] * ndcX + invVP[4] * ndcY + invVP[8] * ndcZ + invVP[12];
   const y = invVP[1] * ndcX + invVP[5] * ndcY + invVP[9] * ndcZ + invVP[13];
   const z = invVP[2] * ndcX + invVP[6] * ndcY + invVP[10] * ndcZ + invVP[14];
@@ -322,7 +323,7 @@ interface GLMesh {
   mode: number;
 }
 
-function makeMesh(gl: WebGL2RenderingContext, data: Float32Array, strideFloats: number, drawMode: number): GLMesh {
+function makeMesh(gl: WebGL2RenderingContext, data: Float32Array<ArrayBuffer>, strideFloats: number, drawMode: number): GLMesh {
   const vao = gl.createVertexArray()!;
   gl.bindVertexArray(vao);
   const vbo = gl.createBuffer()!;
@@ -377,17 +378,6 @@ function buildUnitBox(gl: WebGL2RenderingContext): { solid: GLMesh; edges: GLMes
 
 /** Smooth rounded box [-0.5, 0.5]^3 for the cel-outlined freezer cabinet and door. */
 function buildRoundedBox(gl: WebGL2RenderingContext, radius = 0.085, steps = 5): GLMesh {
-  const n = steps * 2 + 1;
-  const mapCoord = (t: number): { inner: number; dir: number } => {
-    // Partition [0..1] into [0..0.25] corner, [0.25..0.75] flat, [0.75..1] corner
-    const angle =
-      t < 0.5
-        ? -Math.PI / 2 + (t / 0.5) * (Math.PI / 2)
-        : ((t - 0.5) / 0.5) * (Math.PI / 2);
-    return { inner: 0, dir: Math.sin(angle) };
-  };
-  void mapCoord;
-
   // Parametric cube-to-rounded-box grid on each of the 6 cube faces
   const grid = steps * 3;
   const axisSample = (k: number): { base: number; off: number } => {
@@ -403,7 +393,6 @@ function buildRoundedBox(gl: WebGL2RenderingContext, radius = 0.085, steps = 5):
     const f = (k - steps) / steps;
     return { base: -inner + 2 * inner * f, off: 0 };
   };
-  void n;
 
   const evalFace = (face: number, iu: number, iv: number): { p: Vec3; norm: Vec3 } => {
     const inner = 0.5 - radius;
@@ -511,7 +500,10 @@ function createTextureFromCanvas(gl: WebGL2RenderingContext, canvas: HTMLCanvasE
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const ext = gl.getExtension('EXT_texture_filter_anisotropic');
+  const ext = gl.getExtension('EXT_texture_filter_anisotropic') as {
+    MAX_TEXTURE_MAX_ANISOTROPY_EXT: number;
+    TEXTURE_MAX_ANISOTROPY_EXT: number;
+  } | null;
   if (ext) {
     const max = gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number;
     gl.texParameterf(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, max));
@@ -936,7 +928,7 @@ export function VirtualFreezer3D({
     lidOpen: 0,
     hoverKey: '',
     hits: [] as HitSpec[],
-    invVP: null as Float32Array | null,
+    invVP: null as Mat4 | null,
     cssW: 800,
     cssH: 500,
     dragging: false,
@@ -1022,7 +1014,7 @@ export function VirtualFreezer3D({
 
     const drawMesh = (
       mesh: GLMesh,
-      model: Float32Array,
+      model: Mat4,
       color: [number, number, number, number],
       opts?: { mode?: number; outline?: number; tex?: WebGLTexture; metallic?: number },
     ) => {
@@ -1930,7 +1922,7 @@ export function VirtualFreezer3D({
       {/* Top-left floating pill toolbar matching reference screenshots */}
       <div className="gc-vf3d-pillbar">
         <button type="button" className="gc-vf3d-pillbtn" onClick={onToggle2D}>
-          <Grid2x2 /> 2D map
+          <Table2 /> 2D map
         </button>
 
         {stage === 'box' ? (
@@ -1949,7 +1941,7 @@ export function VirtualFreezer3D({
               className="gc-vf3d-pillbtn"
               onClick={() => onChangeStage({ stage: 'rack', rack: activeBox ? rackOf(activeBox) : openRack })}
             >
-              <Archive /> View rack
+              <Blocks /> View rack
             </button>
           </>
         ) : stage === 'drawer' ? (
@@ -1965,7 +1957,7 @@ export function VirtualFreezer3D({
               aria-pressed={rackOnly}
               onClick={() => setRackOnly((v) => !v)}
             >
-              <Archive /> Rack only
+              <Blocks /> Rack only
             </button>
           </>
         ) : stage === 'rack' ? (
@@ -1988,14 +1980,14 @@ export function VirtualFreezer3D({
               aria-pressed={rackOnly}
               onClick={() => setRackOnly((v) => !v)}
             >
-              <Archive /> Rack only
+              <Blocks /> Rack only
             </button>
           </>
         ) : (
           <>
             <span className="gc-vf3d-sep" aria-hidden="true" />
             <button type="button" className="gc-vf3d-pillbtn" onClick={() => onChangeStage({ stage: 'rack', rack: openRack })}>
-              <Archive /> Pull out Rack {openRack}
+              <Blocks /> Pull out Rack {openRack}
             </button>
           </>
         )}

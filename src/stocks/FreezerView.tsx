@@ -8,7 +8,7 @@
  * those. A notebook of one's own has one set of freezers: its space is '' throughout.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { Box as BoxIcon, Cuboid, Lock, MoreHorizontal, Pencil, Plus, Snowflake, Trash2, ArrowRightLeft, TestTube } from 'lucide-react';
+import { Blocks, Box as BoxIcon, Lock, MoreHorizontal, Pencil, Plus, Snowflake, Trash2, ArrowRightLeft, TestTube } from 'lucide-react';
 import { navigate, toast, useNotebook } from '../notebook/store';
 import type { DocMeta } from '../notebook/model';
 import { Dialog, MenuButton, confirmDialog, openDialog, promptDialog, type MenuItemSpec } from '../ui/overlay';
@@ -760,7 +760,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
           <>
             {viewMode === '2d' && !!freezers?.freezers.length && (
               <button type="button" className="btn btn-sm" onClick={() => setViewMode('3d')}>
-                <Cuboid /> 3D freezer
+                <Blocks /> 3D freezer
               </button>
             )}
             {!readOnly && (
@@ -948,7 +948,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                   <div className="gc-box-head-actions">
                     {viewMode === '3d' && stage !== 'box' && (
                       <button type="button" className="btn btn-sm" onClick={() => show(box)}>
-                        <Cuboid /> Open in 3D
+                        <Blocks /> Open in 3D
                       </button>
                     )}
                     {!readOnly && (

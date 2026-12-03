@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addBox,
   addFreezer,
+  drawerSlots,
   emptyFreezers,
   firstFree,
   formatFreezers,
@@ -111,18 +112,20 @@ describe('freezers', () => {
     expect(Object.keys(parsed.boxes[0].slots)).toEqual(['A1']);
   });
 
-  it('keep boxes in racks 2…8 across saves while omitting default rack 1', () => {
-    let f = addBox(start(), { id: 'b2', name: 'Rack 1 box', freezer: 'f1', shelf: 2, rack: 1, rows: 9, cols: 9, slots: {} });
-    f = addBox(f, { id: 'b3', name: 'Rack 3 box', freezer: 'f1', shelf: 2, rack: 3, rows: 9, cols: 9, slots: {} });
+  it('keep boxes in racks 2…8 and drawer slots 2…4 across saves while omitting defaults', () => {
+    let f = addBox(start(), { id: 'b2', name: 'Rack 1 box', freezer: 'f1', shelf: 2, rack: 1, depth: 1, rows: 9, cols: 9, slots: {} });
+    f = addBox(f, { id: 'b3', name: 'Rack 3 slot 3', freezer: 'f1', shelf: 2, rack: 3, depth: 3, rows: 9, cols: 9, slots: {} });
     expect('rack' in f.boxes[1]).toBe(false);
-    expect(rackOf(f.boxes[1])).toBe(1);
+    expect('depth' in f.boxes[1]).toBe(false);
     expect(f.boxes[2].rack).toBe(3);
-    expect(rackOf(f.boxes[2])).toBe(3);
+    expect(f.boxes[2].depth).toBe(3);
+    const slots = drawerSlots([f.boxes[2], f.boxes[0]]);
+    expect(slots.map((b) => b?.id ?? null)).toEqual(['b1', null, 'b3', null]);
     const roundtrip = parseFreezers(formatFreezers(f));
     expect(roundtrip).toEqual(f);
-    expect(rackOf(roundtrip.boxes[2])).toBe(3);
-    const backToOne = updateBox(roundtrip, 'b3', { rack: 1 });
+    const backToOne = updateBox(roundtrip, 'b3', { rack: 1, depth: 1 });
     expect('rack' in backToOne.boxes[2]).toBe(false);
+    expect('depth' in backToOne.boxes[2]).toBe(false);
     expect(rackOf(backToOne.boxes[2])).toBe(1);
   });
 });
