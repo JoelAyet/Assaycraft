@@ -919,14 +919,14 @@ export function VirtualFreezer3D({
     pitchOffset: 0,
     zoomScale: 1,
     camYaw: -0.68,
-    camPitch: 0.43,
-    camDist: 5.55,
-    targetX: 0.16,
-    targetY: 1.05,
-    targetZ: 0.45,
+    camPitch: 0.40,
+    camDist: 7.45,
+    targetX: 0.12,
+    targetY: 1.18,
+    targetZ: 0.42,
     doorOpen: 1,
-    rackPull: new Float32Array(12),
-    drawerPull: new Float32Array(24),
+    rackPull: new Float32Array(32),
+    drawerPull: new Float32Array(512),
     lidOpen: 0,
     hoverKey: '',
     hits: [] as HitSpec[],
@@ -1114,48 +1114,48 @@ export function VirtualFreezer3D({
 
       // ── Camera target & spherical orbit damping ──
       let goalYaw = -0.68;
-      let goalPitch = 0.42;
-      let goalDist = 5.85;
-      let goalTX = 0.14;
-      let goalTY = 0.90;
-      let goalTZ = 0.60;
+      let goalPitch = 0.40;
+      let goalDist = 7.45;
+      let goalTX = 0.12;
+      let goalTY = 1.18;
+      let goalTZ = 0.42;
 
       if (st.stage === 'box' && st.activeBox) {
         goalYaw = -0.14;
-        goalPitch = 0.68;
-        goalDist = 5.15;
+        goalPitch = 0.55;
+        goalDist = 8.75;
         goalTX = 0;
-        goalTY = 0.78;
-        goalTZ = 0.22;
+        goalTY = 1.18;
+        goalTZ = -0.22;
       } else if (st.rackOnly) {
         goalYaw = -0.64;
         goalPitch = 0.40;
-        goalDist = 4.65;
+        goalDist = 5.95;
         goalTX = 0;
-        goalTY = 1.02;
-        goalTZ = 0.88;
+        goalTY = 1.22;
+        goalTZ = 0.85;
       } else if (st.stage === 'drawer') {
         goalYaw = -0.66;
-        goalPitch = 0.42;
-        goalDist = 6.15;
+        goalPitch = 0.41;
+        goalDist = 7.95;
         goalTX = 0.18;
-        goalTY = 0.88;
-        goalTZ = 0.84;
+        goalTY = 1.14;
+        goalTZ = 0.62;
       } else if (st.stage === 'rack') {
         goalYaw = -0.68;
-        goalPitch = 0.41;
-        goalDist = 5.85;
-        goalTX = 0.14;
-        goalTY = 0.90;
-        goalTZ = 0.62;
+        goalPitch = 0.40;
+        goalDist = 7.45;
+        goalTX = 0.12;
+        goalTY = 1.18;
+        goalTZ = 0.42;
       } else {
         // Freezer stage
         goalYaw = -0.56;
         goalPitch = 0.36;
-        goalDist = 5.25;
-        goalTX = 0.05;
-        goalTY = 1.02;
-        goalTZ = -0.18;
+        goalDist = 7.10;
+        goalTX = 0.08;
+        goalTY = 1.24;
+        goalTZ = -0.25;
       }
       if (cssW < 620) goalDist *= 1.18;
 
@@ -1192,7 +1192,7 @@ export function VirtualFreezer3D({
         anim.targetY + anim.camDist * Math.sin(anim.camPitch),
         anim.targetZ + anim.camDist * Math.cos(anim.camYaw) * Math.cos(anim.camPitch),
       ];
-      const proj = mat4Perspective((29 * Math.PI) / 180, cssW / cssH, 0.15, 32);
+      const proj = mat4Perspective((29 * Math.PI) / 180, cssW / cssH, 0.15, 36);
       const view = mat4LookAt(eye, [anim.targetX, anim.targetY, anim.targetZ], [0, 1, 0]);
       const vp = mat4Mul(proj, view);
       anim.invVP = mat4Invert(vp);
@@ -1211,7 +1211,7 @@ export function VirtualFreezer3D({
       gl.uniform3f(loc.uCamPos, eye[0], eye[1], eye[2]);
 
       // Curved white lab-floor horizon disc + crisp dark ink border arc
-      const floorScale = st.stage === 'box' ? 10.5 : 11.2;
+      const floorScale = st.stage === 'box' ? 14.5 : 13.8;
       const floorModel = mat4TRS(0.3, 0, 0.8, floorScale, 1, floorScale);
       drawMesh(floor.disc, floorModel, isDark ? [0.165, 0.185, 0.22, 1] : [0.935, 0.942, 0.955, 1]);
       drawMesh(floor.rim, floorModel, outlineInk, { mode: 2 });
@@ -1331,8 +1331,8 @@ export function VirtualFreezer3D({
         }
 
         // ── Hinged Upright Blue Lid at Back (z = -baseD/2, y = baseH) ──
-        // At lidAngle = 0 lid lies flat forward over the box; at lidOpen = 1 (~98°) it stands upright tilted slightly back!
-        const lidAngle = -(Math.PI * 0.54) * anim.lidOpen;
+        // At lidAngle = 0 lid lies flat forward over the box; at lidOpen = 1 (~104°) it stands upright tilted slightly back!
+        const lidAngle = -(Math.PI * 0.58) * anim.lidOpen;
         const hingePivot = mat4Mul(mat4Translate(0, baseH, -baseD / 2), mat4RotateX(lidAngle));
         const lidThick = 0.045;
         const flangeH = 0.075;
@@ -1514,7 +1514,7 @@ export function VirtualFreezer3D({
 
           // Floating dark "-80 °C freezer" callout pill
           pills.push({
-            pos: [-(cavW * 0.24), cavBottomY + cavH + 0.26, 0.08],
+            pos: [-(cavW * 0.18), cavBottomY + cavH + 0.18, -0.36],
             text: st.activeFreezer.name || `${st.activeFreezer.temp || '−80 °C'} freezer`,
             dark: true,
             large: true,
