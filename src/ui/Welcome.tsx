@@ -228,7 +228,7 @@ export function Welcome() {
         <section className="gc-welcome-hero">
           <div>
             <button type="button" className="gc-welcome-whatsnew" onClick={openWhatsNew}>
-              <Sparkles /> New in v{ABOUT.version} · 3D Virtual Freezers
+              <Sparkles /> New in v{ABOUT.version} · 3D Freezers &amp; /result
             </button>
             <h2 className="gc-welcome-title">
               The lab notebook

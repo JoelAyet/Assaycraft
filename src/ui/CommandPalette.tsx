@@ -124,7 +124,7 @@ function Palette({ close }: { close: () => void }) {
       })),
       { key: 'a:home', icon: <Home />, title: 'Go to Home', run: () => navigate({ name: 'home' }) },
       { key: 'a:tour', icon: <Compass />, title: 'Take the tour', sub: 'Where things are, in a minute', run: startTour },
-      { key: 'a:whatsnew', icon: <Sparkles />, title: 'What’s new', sub: 'Interactive 3D Virtual Freezers', run: openWhatsNew },
+      { key: 'a:whatsnew', icon: <Sparkles />, title: 'What’s new', sub: '3D Virtual Freezers & /result Gel / Blot figures', run: openWhatsNew },
       { key: 'a:cal', icon: <CalendarDays />, title: 'Go to Calendar', run: () => navigate({ name: 'calendar' }) },
       {
         key: 'a:exp',
