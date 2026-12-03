@@ -243,6 +243,7 @@ const damp = (cur: number, target: number, lambda: number, dt: number) => cur + 
 
 const VERT_SRC = `#version 300 es
 precision highp float;
+precision highp int;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNorm;
 layout(location = 2) in vec2 aUV;
@@ -275,6 +276,7 @@ void main() {
 
 const FRAG_SRC = `#version 300 es
 precision highp float;
+precision highp int;
 in vec3 vNorm;
 in vec3 vWorld;
 in vec2 vUV;
@@ -937,12 +939,14 @@ export function VirtualFreezer3D({
     downY: 0,
     lastClickTime: 0,
     lastClickWell: '',
+    wake: () => {},
   });
 
   const resetCamera = () => {
     animRef.current.yawOffset = 0;
     animRef.current.pitchOffset = 0;
     animRef.current.zoomScale = 1;
+    animRef.current.wake();
   };
 
   // Reset user camera offsets when switching between freezer/rack and open-box scenes
@@ -951,7 +955,13 @@ export function VirtualFreezer3D({
     animRef.current.pitchOffset = 0;
     animRef.current.zoomScale = 1;
     if (stage === 'box') animRef.current.lidOpen = 0.25;
+    animRef.current.wake();
   }, [stage, activeBox?.id]);
+
+  // Wake renderer whenever data or selection changes
+  useEffect(() => {
+    animRef.current.wake();
+  }, [activeFreezer, unitBoxes, activeBox, docs, stage, openRack, openShelf, selectedPos, rackOnly]);
 
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
@@ -959,7 +969,12 @@ export function VirtualFreezer3D({
     const wrap = wrapRef.current;
     if (!glCanvas || !hudCanvas || !wrap) return;
 
-    const gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, depth: true, powerPreference: 'high-performance' });
+    const gl = glCanvas.getContext('webgl2', {
+      antialias: true,
+      alpha: false,
+      depth: true,
+      preserveDrawingBuffer: true,
+    });
     if (!gl) {
       setWebglReady(false);
       return;
@@ -1010,6 +1025,8 @@ export function VirtualFreezer3D({
     const louverTex = getTex('static:louver', makeLouverCanvas);
 
     let raf = 0;
+    let running = false;
+    let settleFrames = 20;
     let prev = performance.now();
 
     const drawMesh = (
@@ -1070,16 +1087,21 @@ export function VirtualFreezer3D({
       prev = now;
 
       const rect = wrap.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const glDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const hudDpr = Math.min(window.devicePixelRatio || 1, 2);
       const cssW = Math.max(200, Math.round(rect.width));
       const cssH = Math.max(200, Math.round(rect.height));
-      const pxW = Math.round(cssW * dpr);
-      const pxH = Math.round(cssH * dpr);
+      const pxW = Math.round(cssW * glDpr);
+      const pxH = Math.round(cssH * glDpr);
+      const hPxW = Math.round(cssW * hudDpr);
+      const hPxH = Math.round(cssH * hudDpr);
       if (glCanvas.width !== pxW || glCanvas.height !== pxH) {
         glCanvas.width = pxW;
         glCanvas.height = pxH;
-        hudCanvas.width = pxW;
-        hudCanvas.height = pxH;
+      }
+      if (hudCanvas.width !== hPxW || hudCanvas.height !== hPxH) {
+        hudCanvas.width = hPxW;
+        hudCanvas.height = hPxH;
       }
 
       const st = stateRef.current;
@@ -1093,59 +1115,77 @@ export function VirtualFreezer3D({
       // ── Camera target & spherical orbit damping ──
       let goalYaw = -0.68;
       let goalPitch = 0.42;
-      let goalDist = 5.45;
-      let goalTX = 0.12;
-      let goalTY = 1.02;
-      let goalTZ = 0.35;
+      let goalDist = 5.85;
+      let goalTX = 0.14;
+      let goalTY = 0.90;
+      let goalTZ = 0.60;
 
       if (st.stage === 'box' && st.activeBox) {
         goalYaw = -0.14;
-        goalPitch = 0.69;
-        goalDist = 4.25;
+        goalPitch = 0.68;
+        goalDist = 5.15;
         goalTX = 0;
-        goalTY = 0.56;
-        goalTZ = 0.06;
+        goalTY = 0.78;
+        goalTZ = 0.22;
       } else if (st.rackOnly) {
         goalYaw = -0.64;
         goalPitch = 0.40;
-        goalDist = 4.35;
+        goalDist = 4.65;
         goalTX = 0;
-        goalTY = 1.15;
-        goalTZ = 0.82;
+        goalTY = 1.02;
+        goalTZ = 0.88;
       } else if (st.stage === 'drawer') {
         goalYaw = -0.66;
         goalPitch = 0.42;
-        goalDist = 5.65;
-        goalTX = 0.20;
-        goalTY = 1.0;
-        goalTZ = 0.68;
+        goalDist = 6.15;
+        goalTX = 0.18;
+        goalTY = 0.88;
+        goalTZ = 0.84;
       } else if (st.stage === 'rack') {
         goalYaw = -0.68;
         goalPitch = 0.41;
-        goalDist = 5.5;
-        goalTX = 0.16;
-        goalTY = 1.02;
-        goalTZ = 0.48;
+        goalDist = 5.85;
+        goalTX = 0.14;
+        goalTY = 0.90;
+        goalTZ = 0.62;
       } else {
         // Freezer stage
         goalYaw = -0.56;
         goalPitch = 0.36;
-        goalDist = 5.15;
+        goalDist = 5.25;
         goalTX = 0.05;
-        goalTY = 1.12;
-        goalTZ = -0.25;
+        goalTY = 1.02;
+        goalTZ = -0.18;
       }
       if (cssW < 620) goalDist *= 1.18;
 
-      anim.camYaw = damp(anim.camYaw, goalYaw + anim.yawOffset, 10, dt);
-      anim.camPitch = damp(anim.camPitch, Math.min(1.28, Math.max(0.10, goalPitch + anim.pitchOffset)), 10, dt);
-      anim.camDist = damp(anim.camDist, goalDist * anim.zoomScale, 10, dt);
-      anim.targetX = damp(anim.targetX, goalTX, 9, dt);
-      anim.targetY = damp(anim.targetY, goalTY, 9, dt);
-      anim.targetZ = damp(anim.targetZ, goalTZ, 9, dt);
+      const nextYaw = damp(anim.camYaw, goalYaw + anim.yawOffset, 12, dt);
+      const nextPitch = damp(anim.camPitch, Math.min(1.28, Math.max(0.10, goalPitch + anim.pitchOffset)), 12, dt);
+      const nextDist = damp(anim.camDist, goalDist * anim.zoomScale, 12, dt);
+      const nextTX = damp(anim.targetX, goalTX, 11, dt);
+      const nextTY = damp(anim.targetY, goalTY, 11, dt);
+      const nextTZ = damp(anim.targetZ, goalTZ, 11, dt);
+      const nextDoor = damp(anim.doorOpen, 1, 9, dt);
+      const nextLid = damp(anim.lidOpen, st.stage === 'box' ? 1 : 0, 10, dt);
 
-      anim.doorOpen = damp(anim.doorOpen, 1, 7, dt);
-      anim.lidOpen = damp(anim.lidOpen, st.stage === 'box' ? 1 : 0, 8, dt);
+      let moving =
+        Math.abs(nextYaw - (goalYaw + anim.yawOffset)) > 0.0008 ||
+        Math.abs(nextPitch - Math.min(1.28, Math.max(0.10, goalPitch + anim.pitchOffset))) > 0.0008 ||
+        Math.abs(nextDist - goalDist * anim.zoomScale) > 0.001 ||
+        Math.abs(nextTX - goalTX) > 0.001 ||
+        Math.abs(nextTY - goalTY) > 0.001 ||
+        Math.abs(nextTZ - goalTZ) > 0.001 ||
+        Math.abs(nextDoor - 1) > 0.001 ||
+        Math.abs(nextLid - (st.stage === 'box' ? 1 : 0)) > 0.001;
+
+      anim.camYaw = nextYaw;
+      anim.camPitch = nextPitch;
+      anim.camDist = nextDist;
+      anim.targetX = nextTX;
+      anim.targetY = nextTY;
+      anim.targetZ = nextTZ;
+      anim.doorOpen = nextDoor;
+      anim.lidOpen = nextLid;
 
       const eye: Vec3 = [
         anim.targetX + anim.camDist * Math.sin(anim.camYaw) * Math.cos(anim.camPitch),
@@ -1493,7 +1533,8 @@ export function VirtualFreezer3D({
           const isRackOut = (st.stage === 'rack' || st.stage === 'drawer') && st.openRack === r;
           const rackHov = anim.hoverKey === `rack:${r}`;
           const targetRackPull = isRackOut ? 1 : rackHov && st.stage === 'freezer' ? 0.11 : 0;
-          anim.rackPull[r] = damp(anim.rackPull[r] ?? 0, targetRackPull, 8.5, dt);
+          anim.rackPull[r] = damp(anim.rackPull[r] ?? 0, targetRackPull, 10, dt);
+          if (Math.abs(anim.rackPull[r] - targetRackPull) > 0.001) moving = true;
 
           const rx = st.rackOnly
             ? 0
@@ -1559,7 +1600,8 @@ export function VirtualFreezer3D({
             const isDrawerOut = isRackOut && st.stage === 'drawer' && st.openShelf === d;
             const drawerHov = anim.hoverKey === `drawer:${r}:${d}`;
             const targetDPull = isDrawerOut ? 1 : drawerHov && isRackOut ? 0.09 : 0;
-            anim.drawerPull[dKey] = damp(anim.drawerPull[dKey] ?? 0, targetDPull, 9.5, dt);
+            anim.drawerPull[dKey] = damp(anim.drawerPull[dKey] ?? 0, targetDPull, 11, dt);
+            if (Math.abs(anim.drawerPull[dKey] - targetDPull) > 0.001) moving = true;
 
             const dyBottom = rackBaseY + (shelves - d) * drawerH + 0.018;
             const dFaceH = drawerH - 0.026;
@@ -1736,7 +1778,7 @@ export function VirtualFreezer3D({
       const ctx = hudCanvas.getContext('2d');
       if (ctx) {
         ctx.save();
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.setTransform(hudDpr, 0, 0, hudDpr, 0, 0);
         ctx.clearRect(0, 0, cssW, cssH);
 
         for (const p of pills) {
@@ -1778,12 +1820,35 @@ export function VirtualFreezer3D({
         ctx.restore();
       }
 
-      raf = requestAnimationFrame(renderFrame);
+      if (moving || anim.dragging || settleFrames > 0) {
+        if (!moving && !anim.dragging) settleFrames--;
+        raf = requestAnimationFrame(renderFrame);
+      } else {
+        running = false;
+      }
     };
 
-    raf = requestAnimationFrame(renderFrame);
+    const wake = () => {
+      settleFrames = 6;
+      if (!running) {
+        running = true;
+        prev = performance.now();
+        raf = requestAnimationFrame(renderFrame);
+      }
+    };
+    animRef.current.wake = wake;
+
+    const ro = new ResizeObserver(() => wake());
+    ro.observe(wrap);
+    const mo = new MutationObserver(() => wake());
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+    wake();
     return () => {
+      running = false;
       cancelAnimationFrame(raf);
+      ro.disconnect();
+      mo.disconnect();
       for (const tex of texCache.values()) gl.deleteTexture(tex);
       texCache.clear();
       gl.deleteProgram(prog);
@@ -1839,6 +1904,7 @@ export function VirtualFreezer3D({
     animRef.current.moved = false;
     animRef.current.downX = e.clientX;
     animRef.current.downY = e.clientY;
+    animRef.current.wake();
   };
 
   const onPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -1852,11 +1918,16 @@ export function VirtualFreezer3D({
         anim.pitchOffset = Math.min(0.65, Math.max(-0.32, anim.pitchOffset + dy * 0.0055));
         anim.downX = e.clientX;
         anim.downY = e.clientY;
+        anim.wake();
         return;
       }
     }
     const h = pickHit(e.clientX, e.clientY);
-    anim.hoverKey = hitKey(h);
+    const nextKey = hitKey(h);
+    if (anim.hoverKey !== nextKey) {
+      anim.hoverKey = nextKey;
+      anim.wake();
+    }
     setHoverHint(h?.hint ?? null);
   };
 
@@ -1865,6 +1936,7 @@ export function VirtualFreezer3D({
     const wasDrag = anim.moved;
     anim.dragging = false;
     anim.moved = false;
+    anim.wake();
     if (wasDrag) return;
 
     const h = pickHit(e.clientX, e.clientY);
@@ -1899,6 +1971,7 @@ export function VirtualFreezer3D({
     e.preventDefault();
     const anim = animRef.current;
     anim.zoomScale = Math.min(1.55, Math.max(0.68, anim.zoomScale * (e.deltaY > 0 ? 1.07 : 0.93)));
+    anim.wake();
   };
 
   return (
@@ -1912,7 +1985,10 @@ export function VirtualFreezer3D({
         onPointerUp={onPointerUp}
         onPointerLeave={() => {
           animRef.current.dragging = false;
-          animRef.current.hoverKey = '';
+          if (animRef.current.hoverKey) {
+            animRef.current.hoverKey = '';
+            animRef.current.wake();
+          }
           setHoverHint(null);
         }}
         onWheel={onWheel}
