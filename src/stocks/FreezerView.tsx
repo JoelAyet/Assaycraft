@@ -897,7 +897,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                               setOpenRack(null);
                             }}
                           >
-                            Close
+                            Push in
                           </button>
                         )}
                       </div>
@@ -977,7 +977,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                                             className="gc-fz3d-add-slot"
                                             onClick={() => newBox({ freezer: f.id, shelf: n, rack: openRack })}
                                           >
-                                            <Plus /> Add box
+                                            <Plus /> New cryo box
                                           </button>
                                         )}
                                       </div>
@@ -1077,7 +1077,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                     if (!lidOpen) setLidSeq((k) => k + 1);
                   }}
                 >
-                  {lidOpen ? 'Close lid' : 'Open box'}
+                  {lidOpen ? 'Shut lid' : 'Open lid'}
                 </button>
               </div>
 
