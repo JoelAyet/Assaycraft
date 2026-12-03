@@ -88,8 +88,10 @@ export interface Box {
   freezer: string;
   /** 1, 2, 3… from the top. */
   shelf: number;
-  /** 1, 2, 3… across the shelf/drawer (1 when omitted). */
+  /** 1, 2, 3… across the freezer (1 when omitted). */
   rack?: number;
+  /** 1 (front) … 4 (back) inside a rack drawer (auto-placed when omitted). */
+  depth?: number;
   rows: number;
   cols: number;
   /** What is where: "B4" → the tube there. */
@@ -97,7 +99,26 @@ export interface Box {
 }
 
 export const RACKS_PER_SHELF = 4;
+export const BOXES_PER_DRAWER = 4;
 export const rackOf = (box: Pick<Box, 'rack'>) => box.rack ?? 1;
+
+/** Place a drawer's boxes into its 4 front-to-back slots (index 0 = 1 · front … 3 = back). */
+export function drawerSlots(drawerBoxes: Box[]): (Box | null)[] {
+  const count = Math.max(BOXES_PER_DRAWER, drawerBoxes.length, ...drawerBoxes.map((b) => b.depth ?? 0));
+  const out: (Box | null)[] = Array.from({ length: count }, () => null);
+  const rest: Box[] = [];
+  for (const b of drawerBoxes) {
+    if (b.depth && b.depth >= 1 && b.depth <= count && !out[b.depth - 1]) out[b.depth - 1] = b;
+    else rest.push(b);
+  }
+  let idx = 0;
+  for (const b of rest) {
+    while (idx < out.length && out[idx]) idx++;
+    if (idx < out.length) out[idx++] = b;
+    else out.push(b);
+  }
+  return out;
+}
 
 export interface Freezers {
   version: 1;
@@ -155,12 +176,14 @@ export function parseFreezers(text: string): Freezers {
       }
       const freezer = freezers.find((f) => f.id === str(b.freezer))!;
       const rack = b.rack !== undefined ? clampInt(b.rack, 1, 8, 1) : 1;
+      const depth = b.depth !== undefined ? clampInt(b.depth, 1, 8, 1) : 0;
       return {
         id: str(b.id),
         name: str(b.name) || 'Box',
         freezer: freezer.id,
         shelf: clampInt(b.shelf, 1, freezer.shelves, 1),
         ...(rack > 1 ? { rack } : {}),
+        ...(depth > 1 ? { depth } : {}),
         rows,
         cols,
         slots,
@@ -249,16 +272,17 @@ export function removeFreezer(f: Freezers, id: string): Freezers | null {
 }
 
 function normalizeBoxRack(b: Box): Box {
-  const { rack, ...rest } = b;
+  const { rack, depth, ...rest } = b;
   const r = rack !== undefined ? clampInt(rack, 1, 8, 1) : 1;
-  return r > 1 ? { ...rest, rack: r } : rest;
+  const d = depth !== undefined ? clampInt(depth, 1, 8, 1) : 0;
+  return { ...rest, ...(r > 1 ? { rack: r } : {}), ...(d > 1 ? { depth: d } : {}) };
 }
 
 export function addBox(f: Freezers, box: Box): Freezers {
   return { ...f, boxes: [...f.boxes, normalizeBoxRack(box)] };
 }
 
-export function updateBox(f: Freezers, id: string, patch: Partial<Pick<Box, 'name' | 'freezer' | 'shelf' | 'rack'>>): Freezers {
+export function updateBox(f: Freezers, id: string, patch: Partial<Pick<Box, 'name' | 'freezer' | 'shelf' | 'rack' | 'depth'>>): Freezers {
   return { ...f, boxes: f.boxes.map((b) => (b.id === id ? normalizeBoxRack({ ...b, ...patch }) : b)) };
 }
 
