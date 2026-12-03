@@ -88,11 +88,16 @@ export interface Box {
   freezer: string;
   /** 1, 2, 3… from the top. */
   shelf: number;
+  /** 1, 2, 3… across the shelf/drawer (1 when omitted). */
+  rack?: number;
   rows: number;
   cols: number;
   /** What is where: "B4" → the tube there. */
   slots: Record<string, Slot>;
 }
+
+export const RACKS_PER_SHELF = 4;
+export const rackOf = (box: Pick<Box, 'rack'>) => box.rack ?? 1;
 
 export interface Freezers {
   version: 1;
@@ -149,7 +154,17 @@ export function parseFreezers(text: string): Freezers {
         };
       }
       const freezer = freezers.find((f) => f.id === str(b.freezer))!;
-      return { id: str(b.id), name: str(b.name) || 'Box', freezer: freezer.id, shelf: clampInt(b.shelf, 1, freezer.shelves, 1), rows, cols, slots };
+      const rack = b.rack !== undefined ? clampInt(b.rack, 1, 8, 1) : 1;
+      return {
+        id: str(b.id),
+        name: str(b.name) || 'Box',
+        freezer: freezer.id,
+        shelf: clampInt(b.shelf, 1, freezer.shelves, 1),
+        ...(rack > 1 ? { rack } : {}),
+        rows,
+        cols,
+        slots,
+      };
     });
   return { version: 1, freezers, boxes };
 }
@@ -233,12 +248,18 @@ export function removeFreezer(f: Freezers, id: string): Freezers | null {
   return { ...f, freezers: f.freezers.filter((x) => x.id !== id) };
 }
 
-export function addBox(f: Freezers, box: Box): Freezers {
-  return { ...f, boxes: [...f.boxes, box] };
+function normalizeBoxRack(b: Box): Box {
+  const { rack, ...rest } = b;
+  const r = rack !== undefined ? clampInt(rack, 1, 8, 1) : 1;
+  return r > 1 ? { ...rest, rack: r } : rest;
 }
 
-export function updateBox(f: Freezers, id: string, patch: Partial<Pick<Box, 'name' | 'freezer' | 'shelf'>>): Freezers {
-  return { ...f, boxes: f.boxes.map((b) => (b.id === id ? { ...b, ...patch } : b)) };
+export function addBox(f: Freezers, box: Box): Freezers {
+  return { ...f, boxes: [...f.boxes, normalizeBoxRack(box)] };
+}
+
+export function updateBox(f: Freezers, id: string, patch: Partial<Pick<Box, 'name' | 'freezer' | 'shelf' | 'rack'>>): Freezers {
+  return { ...f, boxes: f.boxes.map((b) => (b.id === id ? normalizeBoxRack({ ...b, ...patch }) : b)) };
 }
 
 /** Remove a box; refused (null) while a tube is in it. */

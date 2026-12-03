@@ -14,10 +14,12 @@ import {
   placeText,
   posName,
   putTube,
+  rackOf,
   removeBox,
   removeFreezer,
   renameSlots,
   takeTube,
+  updateBox,
   updateFreezer,
   type Freezers,
 } from '../../src/stocks/freezers';
@@ -107,5 +109,20 @@ describe('freezers', () => {
     expect(parsed.freezers[0].shelves).toBe(20);
     expect(parsed.boxes).toHaveLength(1);
     expect(Object.keys(parsed.boxes[0].slots)).toEqual(['A1']);
+  });
+
+  it('keep boxes in racks 2…8 across saves while omitting default rack 1', () => {
+    let f = addBox(start(), { id: 'b2', name: 'Rack 1 box', freezer: 'f1', shelf: 2, rack: 1, rows: 9, cols: 9, slots: {} });
+    f = addBox(f, { id: 'b3', name: 'Rack 3 box', freezer: 'f1', shelf: 2, rack: 3, rows: 9, cols: 9, slots: {} });
+    expect('rack' in f.boxes[1]).toBe(false);
+    expect(rackOf(f.boxes[1])).toBe(1);
+    expect(f.boxes[2].rack).toBe(3);
+    expect(rackOf(f.boxes[2])).toBe(3);
+    const roundtrip = parseFreezers(formatFreezers(f));
+    expect(roundtrip).toEqual(f);
+    expect(rackOf(roundtrip.boxes[2])).toBe(3);
+    const backToOne = updateBox(roundtrip, 'b3', { rack: 1 });
+    expect('rack' in backToOne.boxes[2]).toBe(false);
+    expect(rackOf(backToOne.boxes[2])).toBe(1);
   });
 });

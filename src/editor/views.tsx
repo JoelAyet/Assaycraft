@@ -1,7 +1,7 @@
 import { openFileSafely } from '../lib/openFile';
 import { NodeViewWrapper, useEditorState, type NodeViewProps } from '@tiptap/react';
 import { generateHTML } from '@tiptap/core';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronLeft,
@@ -199,13 +199,34 @@ export function ImageView({ node, updateAttributes, selected, editor, deleteNode
             ? `Can’t show this HEIC photo: ${heicPreview.error}.`
             : null;
   const width = (node.attrs.width as string | null) ?? null;
+  const cssWidth = width ? (/^\d+(\.\d+)?$/.test(width.trim()) ? `${width.trim()}px` : width.trim()) : null;
+  const figRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const outer = figRef.current?.closest<HTMLElement>('.node-image');
+    if (!outer) return;
+    if (cssWidth) {
+      outer.dataset.sized = 'true';
+      outer.dataset.width = width ?? '';
+      outer.style.setProperty('--img-size', cssWidth);
+    } else {
+      delete outer.dataset.sized;
+      delete outer.dataset.width;
+      outer.style.removeProperty('--img-size');
+    }
+    return () => {
+      delete outer.dataset.sized;
+      delete outer.dataset.width;
+      outer.style.removeProperty('--img-size');
+    };
+  }, [cssWidth, width]);
   const info = tiff ? preview.info : null;
   return (
     <NodeViewWrapper
       className={`gc-image ${selected ? 'is-selected' : ''} ${drawing ? 'is-drawing' : ''}`}
+      data-width={width ?? undefined}
       data-drag-handle={drawing ? undefined : ''}
     >
-      <figure style={{ width: width ?? undefined }}>
+      <figure ref={figRef} style={{ width: cssWidth ?? undefined }}>
         {error ? (
           <div className="gc-missing">
             <FileImage /> Image not found: {src}

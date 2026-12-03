@@ -705,32 +705,61 @@
   color: var(--text-3);
 }
 
-/* ───────────── Freezers ───────────── */
+/* ───────────── Freezers (3D Virtual Freezer & Cryo Boxes) ───────────── */
 
 .gc-freezer {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: 336px minmax(0, 1fr);
+  gap: 22px;
   align-items: start;
+}
+@media (max-width: 900px) {
+  .gc-freezer {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .gc-freezer-tree {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  min-width: 0;
 }
 .gc-freezer-unit {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--panel);
-  padding: 6px 8px 10px;
+  background-color: var(--panel);
+  padding: 8px 10px 10px;
+  box-shadow: var(--shadow-sm);
+}
+.gc-freezer-unit.is-active {
+  border-color: var(--border-strong);
 }
 .gc-freezer-unit-head {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 6px 4px 8px;
+  gap: 6px;
+  padding: 2px 2px 8px;
 }
-.gc-freezer-unit-head > svg {
+.gc-freezer-unit-pick {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.gc-freezer-unit-pick:hover {
+  background-color: var(--bg-hover);
+}
+.gc-freezer-unit-pick > svg {
   flex: none;
   width: 18px;
   height: 18px;
@@ -743,107 +772,585 @@
   flex-direction: column;
 }
 .gc-freezer-unit-name strong {
+  display: block;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .gc-freezer-unit-name small {
+  display: block;
   font-size: 12px;
-  color: var(--text-3);
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.gc-freezer-shelves {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+
+/* 3D Upright Freezer Cabinet */
+.gc-fz3d-cabinet {
+  --frost-glow: rgba(56, 189, 248, 0.16);
+  position: relative;
+  overflow: hidden;
+  border: 2px solid var(--border-strong);
+  border-radius: 14px;
+  background-color: var(--bg-subtle);
+  background-image: linear-gradient(165deg, color-mix(in srgb, var(--panel) 65%, transparent), transparent 60%);
+  padding: 8px;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.06),
+    0 6px 16px rgba(0, 0, 0, 0.05);
 }
-.gc-freezer-shelves li {
-  padding: 4px 0;
-  border-top: 1px solid var(--border);
+.gc-fz3d-cabinet[data-temp='ln2'] {
+  --frost-glow: rgba(129, 140, 248, 0.2);
 }
-/* A shelf with nothing on it takes one short line. */
-.gc-freezer-shelves li.is-empty {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 2px 0;
+.gc-fz3d-cabinet[data-temp='cold'] {
+  --frost-glow: rgba(45, 212, 191, 0.16);
 }
-.gc-freezer-shelves li.is-empty .gc-freezer-shelf,
-.gc-freezer-shelves li.is-empty .gc-freezer-none {
-  padding: 4px 6px;
-}
-.gc-freezer-shelf {
-  display: block;
-  padding: 4px 6px 2px;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-3);
-}
-.gc-freezer-none {
-  display: block;
-  padding: 2px 6px 4px;
-  font-size: 12.5px;
-  color: var(--text-3);
-}
-.gc-freezer-box {
+
+/* Digital Temperature Controller Bezel */
+.gc-fz3d-bezel {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
   min-height: 34px;
-  padding: 4px 8px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 13.5px;
-  text-align: left;
+  margin-bottom: 8px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  background-color: #0f172a;
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.08);
+}
+.gc-fz3d-led {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+}
+.gc-fz3d-temp {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+  letter-spacing: 0.02em;
+}
+.gc-fz3d-state {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  font-size: 11.5px;
+  color: #cbd5e1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gc-fz3d-bezel-btn {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 9px;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  background-color: #1e293b;
+  color: #f1f5f9;
+  font-size: 11.5px;
+  font-weight: 600;
   cursor: pointer;
 }
+.gc-fz3d-bezel-btn:hover {
+  background-color: #334155;
+}
+
+/* Stacked 3D Drawers / Shelves */
+.gc-fz3d-drawers {
+  list-style: none;
+  margin: 0;
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  perspective: 900px;
+}
+.gc-fz3d-drawer {
+  position: relative;
+  border-radius: 10px;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.gc-fz3d-drawer-front {
+  position: relative;
+  width: 100%;
+  min-height: 46px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 54px auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 3px;
+  border-radius: 9px;
+  background-color: var(--panel);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(0, 0, 0, 0.025));
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transform: translateZ(0);
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease,
+    border-color 0.16s ease;
+}
+.gc-fz3d-drawer-front:hover {
+  border-color: var(--accent);
+  transform: perspective(700px) translate3d(0, -1px, 10px);
+  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.08);
+}
+.gc-fz3d-drawer-front.is-open {
+  border-color: var(--accent);
+  border-bottom-left-radius: 4px;
+  border-bottom-right-radius: 4px;
+  transform: perspective(700px) translate3d(0, 0, 16px) rotateX(2deg);
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.12),
+    0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.gc-fz3d-drawer-label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.gc-fz3d-drawer-num {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+.gc-fz3d-drawer-sub {
+  font-size: 11px;
+  color: var(--text-2);
+}
+/* Physical 3D metallic grip handle */
+.gc-fz3d-handle {
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-muted);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.5),
+    0 2px 2px rgba(0, 0, 0, 0.08);
+}
+.gc-fz3d-drawer-front.is-open .gc-fz3d-handle {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+.gc-fz3d-drawer-meta {
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* Pulled-out 3D Drawer Interior Tray & Stainless-Steel Racks */
+@keyframes gc-drawer-slide {
+  from {
+    opacity: 0;
+    transform: perspective(700px) translate3d(0, -10px, -18px) rotateX(-8deg);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(700px) translate3d(0, 0, 0) rotateX(0deg);
+  }
+}
+.gc-fz3d-tray {
+  margin: 5px 2px 0;
+  padding: 10px 9px 9px;
+  border: 1px solid var(--border-strong);
+  border-top: none;
+  border-left: 3px solid var(--border-strong);
+  border-right: 3px solid var(--border-strong);
+  border-radius: 0 0 10px 10px;
+  background-color: var(--bg-muted);
+  background-image: radial-gradient(ellipse at 50% 0%, var(--frost-glow), transparent 70%);
+  box-shadow:
+    inset 0 6px 12px rgba(0, 0, 0, 0.05),
+    0 8px 16px rgba(0, 0, 0, 0.07);
+  animation: gc-drawer-slide 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.gc-fz3d-tray-hint {
+  margin-bottom: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.gc-fz3d-racks {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  perspective: 600px;
+}
+.gc-fz3d-rack {
+  position: relative;
+  min-height: 68px;
+  padding: 6px 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 3px;
+  border-radius: 8px;
+  background-color: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transform: perspective(450px) rotateX(6deg);
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+.gc-fz3d-rack:hover {
+  border-color: var(--accent);
+  transform: perspective(450px) translate3d(0, -3px, 12px) rotateX(2deg);
+  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.1);
+}
+.gc-fz3d-rack.is-pulled {
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  transform: perspective(450px) translate3d(0, -5px, 18px) rotateX(0deg);
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14);
+}
+.gc-fz3d-rack-handle {
+  width: 22px;
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--border-strong);
+}
+.gc-fz3d-rack.is-pulled .gc-fz3d-rack-handle {
+  background-color: var(--accent);
+}
+.gc-fz3d-rack-title {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.gc-fz3d-rack-slots {
+  width: 82%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.gc-fz3d-rack-slots i {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background-color: var(--border);
+}
+.gc-fz3d-rack-slots i.is-box {
+  background-color: var(--accent);
+}
+.gc-fz3d-rack-count {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.gc-fz3d-rack.is-pulled .gc-fz3d-rack-count {
+  color: var(--accent-text);
+}
+
+/* Pulled-out Rack Bay & 3D Cryo Boxes */
+@keyframes gc-rack-open {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.gc-fz3d-rack-bay {
+  margin-top: 10px;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background-color: var(--bg-subtle);
+  animation: gc-rack-open 0.18s ease-out;
+}
+.gc-fz3d-rack-bay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+  font-size: 11.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+.gc-fz3d-add-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background-color: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+.gc-fz3d-add-slot:hover {
+  background-color: var(--bg-hover);
+}
+.gc-fz3d-add-slot svg {
+  width: 13px;
+  height: 13px;
+}
+.gc-fz3d-rack-empty {
+  margin: 4px 0 2px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.gc-fz3d-box-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gc-fz3d-quicklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 0 2px;
+}
+
+/* Miniature live dot-map of tubes inside a cryo box */
+.gc-mini-box {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(var(--mcols, 9), 2.5px);
+  gap: 1.5px;
+  padding: 4px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-subtle);
+}
+.gc-mini-box i {
+  display: block;
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 50%;
+  background-color: var(--border-strong);
+}
+.gc-mini-box i.is-on {
+  background-color: var(--accent);
+}
+.gc-mini-box i.is-priv {
+  background-color: var(--text-3);
+}
+.gc-mini-box.is-large {
+  grid-template-columns: repeat(var(--mcols, 9), 7px);
+  gap: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  background-color: var(--panel);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+.gc-mini-box.is-large i {
+  width: 7px;
+  height: 7px;
+}
+
+.gc-freezer-box {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.16s ease,
+    border-color 0.15s ease,
+    box-shadow 0.16s ease;
+}
+.gc-freezer-box.is-3d {
+  border-bottom-width: 3px;
+}
+.gc-freezer-box.is-3d:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+}
+.gc-freezer-box.is-chip {
+  width: auto;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 3px 8px;
+  gap: 6px;
+  font-size: 12.5px;
+}
 .gc-freezer-box:hover {
-  background: var(--bg-hover);
+  background-color: var(--bg-hover);
+  border-color: var(--border-strong);
 }
 .gc-freezer-box.active {
-  background: var(--accent-soft);
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
   color: var(--accent-text);
 }
 .gc-freezer-box svg {
   flex: none;
-  width: 15px;
-  height: 15px;
-  color: var(--text-3);
+  width: 14px;
+  height: 14px;
+  color: var(--text-2);
 }
 .gc-freezer-box.active svg {
   color: var(--accent-text);
 }
+.gc-freezer-box-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .gc-freezer-box-name {
   flex: 1;
   min-width: 0;
+  display: block;
+  font-weight: 550;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .gc-freezer-count {
   flex: none;
-  font-size: 12px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .gc-freezer-box.active .gc-freezer-count {
   color: var(--accent-text);
 }
 
+/* 3D Open Cryo Box with Hinged Translucent Lid */
+@keyframes gc-lid-flip-open {
+  from {
+    opacity: 0.7;
+    transform: perspective(900px) rotateX(-12deg) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(900px) rotateX(0deg) translateY(0);
+  }
+}
 .gc-box {
   min-width: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 4px;
   border-radius: var(--radius-lg);
-  background: var(--panel);
-  padding: 16px 18px 14px;
+  background-color: var(--panel);
+  padding: 0 18px 16px;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
+.gc-box.is-lid-open .gc-box-interior {
+  animation: gc-lid-flip-open 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: top center;
+}
+.gc-box-lid-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 -18px 14px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border);
+  background-color: var(--bg-subtle);
+  background-image: linear-gradient(90deg, rgba(56, 189, 248, 0.08), transparent 45%, rgba(56, 189, 248, 0.06));
+}
+.gc-box-hinge {
+  flex: none;
+  width: 18px;
+  height: 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-muted);
+}
+.gc-box-lid-crumb {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gc-box-lid-toggle {
+  flex: none;
+}
+.gc-box-closed-cover {
+  width: 100%;
+  min-height: 210px;
+  padding: 24px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background-color: var(--bg-subtle);
+  background-image: linear-gradient(145deg, rgba(56, 189, 248, 0.09), transparent 65%);
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease;
+}
+.gc-box-closed-cover:hover {
+  border-color: var(--accent);
+  transform: perspective(800px) rotateX(4deg) translateY(-2px);
+}
+.gc-box-closed-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.gc-box-closed-label strong {
+  font-size: 15px;
+  color: var(--text);
+}
+.gc-box-closed-label span {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
 .gc-box-head {
   display: flex;
   align-items: flex-start;
