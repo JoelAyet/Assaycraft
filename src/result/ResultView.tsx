@@ -7,28 +7,29 @@ import {
   useState,
   type CSSProperties,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
   BarChart3,
   Check,
   Contrast,
+  Copy,
   Crop,
   Download,
   ImagePlus,
-  Link2,
   Link2Off,
   MoreHorizontal,
   Plus,
   Ruler,
   SlidersHorizontal,
   Sparkles,
-  SunMedium,
-  Target,
+  TestTubes,
   Trash2,
   X,
 } from 'lucide-react';
 import { useDocContext } from '../editor/context';
+import { rememberInsertionPoint } from '../editor/insertion';
 import { useVaultBlob } from '../editor/useVaultBlob';
 import { uniquePath } from '../fs/ops';
 import { writeClipboard } from '../lib/clipboard';
@@ -41,7 +42,7 @@ import { navigate, toast } from '../notebook/store';
 import { useDocsBesidesSaves } from '../notebook/useDocs';
 import { toDelimited } from '../sheet/tsv';
 import { StockPicker } from '../stocks/StockPicker';
-import { MenuButton, Popover, confirmDialog, openDialog, promptDialog, usePopover, type MenuItemSpec } from '../ui/overlay';
+import { Dialog, MenuButton, Popover, openDialog, promptDialog, usePopover, type MenuItemSpec } from '../ui/overlay';
 import {
   LADDER_PRESETS,
   buildLadderMarks,
@@ -55,7 +56,7 @@ import {
   type BandMark,
   type LadderMark,
   type ResultData,
-  type ResultKind,
+  type ResultLane,
   type ResultStrip,
   type ResultUnit,
 } from './model';
@@ -86,7 +87,7 @@ export function focusNextInsertedResult() {
   focusNextResult = true;
 }
 
-/** Decode vault image blob (including 8/12/16-bit scientific TIFF and HEIC) into an object URL + HTMLImageElement. */
+/** Decode vault image blob (including 8/12/16-bit scientific TIFF and HEIC) into an object URL + natural size. */
 function useResolvedStripImage(vault: ReturnType<typeof useDocContext>['vault'], folder: string, src: string) {
   const vaultPath = src && isRelativeFileLink(src) ? resolveLink(folder, src) : null;
   const { blob, error: vaultError } = useVaultBlob(vault, vaultPath);
@@ -219,7 +220,6 @@ function computeLaneDensitometry(
   ctx.drawImage(imgEl, sx, sy, sw, sh, 0, 0, W, H);
 
   const pixels = ctx.getImageData(0, 0, W, H).data;
-  // Determine whether background is bright (blot) or dark (fluorescent gel) from top & bottom 8% margins
   let edgeSum = 0;
   let edgeCount = 0;
   for (let y = 0; y < H; y++) {
@@ -234,7 +234,6 @@ function computeLaneDensitometry(
   const bgMean = edgeCount ? edgeSum / edgeCount : 240;
   const darkBandsOnLight = bgMean >= 127;
 
-  // Vertical measurement window: around annotated bands if present, otherwise central 20%..80%
   let yMin = 0.2;
   let yMax = 0.8;
   if (strip.bands.length > 0) {
@@ -254,7 +253,6 @@ function computeLaneDensitometry(
     const x0 = Math.max(0, cx - halfWidth);
     const x1 = Math.min(W - 1, cx + halfWidth);
 
-    // Local lane background from just above py0 and below py1
     let localBg = 0;
     let localBgN = 0;
     for (const by of [Math.max(1, py0 - 6), Math.min(H - 2, py1 + 6)]) {
@@ -285,14 +283,19 @@ function computeLaneDensitometry(
   return rawSignals.map((v) => (v === null ? null : Math.round((v / baseline) * 100) / 100));
 }
 
-/** Spread right-margin callouts vertically so nearby bands never overlap. */
-function layoutMarginCallouts(bands: BandMark[], stripHeightPx: number): { band: BandMark; yPx: number; targetYPx: number }[] {
+/** Spread right-margin callouts vertically so nearby bands (and an optional top probe label) never overlap. */
+function layoutMarginCallouts(
+  bands: BandMark[],
+  stripHeightPx: number,
+  reserveTop = false,
+): { band: BandMark; yPx: number; targetYPx: number }[] {
   const minGap = 22;
+  const topFloor = reserveTop ? 30 : 12;
   const items = bands
     .filter((b) => (b.style ?? 'margin') === 'margin')
     .map((b) => ({
       band: b,
-      yPx: b.y * stripHeightPx,
+      yPx: Math.max(topFloor, b.y * stripHeightPx),
       targetYPx: b.y * stripHeightPx,
     }))
     .sort((a, b) => a.targetYPx - b.targetYPx);
@@ -303,10 +306,10 @@ function layoutMarginCallouts(bands: BandMark[], stripHeightPx: number): { band:
     }
   }
   if (items.length && items[items.length - 1].yPx > stripHeightPx - 10) {
-    items[items.length - 1].yPx = Math.max(10, stripHeightPx - 10);
+    items[items.length - 1].yPx = Math.max(topFloor, stripHeightPx - 10);
     for (let i = items.length - 2; i >= 0; i--) {
       if (items[i + 1].yPx - items[i].yPx < minGap) {
-        items[i].yPx = Math.max(10, items[i + 1].yPx - minGap);
+        items[i].yPx = Math.max(topFloor, items[i + 1].yPx - minGap);
       }
     }
   }
@@ -327,7 +330,6 @@ interface StripPanelProps {
   stripCount: number;
   data: ResultData;
   editable: boolean;
-  annotateMode: boolean;
   vault: ReturnType<typeof useDocContext>['vault'];
   folder: string;
   onChangeStrip: (patch: Partial<ResultStrip> | ((s: ResultStrip) => ResultStrip)) => void;
@@ -342,7 +344,6 @@ function StripPanel({
   stripCount,
   data,
   editable,
-  annotateMode,
   vault,
   folder,
   onChangeStrip,
@@ -367,7 +368,7 @@ function StripPanel({
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const updateSize = () => setStageH(Math.max(120, el.getBoundingClientRect().height));
+    const updateSize = () => setStageH(Math.max(100, el.getBoundingClientRect().height));
     updateSize();
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
@@ -402,7 +403,6 @@ function StripPanel({
     setActiveBandId(id);
   };
 
-  // Dragging a ladder tick vertically
   const startLadderDrag = (e: ReactPointerEvent, mark: LadderMark) => {
     if (!editable) return;
     e.preventDefault();
@@ -427,7 +427,6 @@ function StripPanel({
     target.addEventListener('pointerup', onUp);
   };
 
-  // Dragging a band marker across the gel
   const startBandDrag = (e: ReactPointerEvent, band: BandMark) => {
     if (!editable) return;
     e.preventDefault();
@@ -474,7 +473,6 @@ function StripPanel({
     target.addEventListener('pointerup', onUp);
   };
 
-  // Dragging crop handles on the uncropped image
   const startCropDrag = (e: ReactPointerEvent, corner: 'nw' | 'ne' | 'sw' | 'se') => {
     e.preventDefault();
     e.stopPropagation();
@@ -503,7 +501,12 @@ function StripPanel({
     target.addEventListener('pointerup', onUp);
   };
 
-  const marginCallouts = useMemo(() => layoutMarginCallouts(strip.bands, stageH), [strip.bands, stageH]);
+  const hasAdjustments = Boolean(strip.invert || (strip.contrast ?? 0) !== 0 || (strip.brightness ?? 0) !== 0);
+  const reserveProbeTop = Boolean(strip.label.trim() || editable);
+  const marginCallouts = useMemo(
+    () => layoutMarginCallouts(strip.bands, stageH, reserveProbeTop && strip.bands.some((b) => (b.style ?? 'margin') === 'margin')),
+    [strip.bands, stageH, reserveProbeTop],
+  );
   const activeBand = strip.bands.find((b) => b.id === activeBandId) ?? null;
   const bandAnchorRect = useMemo(() => {
     if (!activeBand || !stageRef.current) return null;
@@ -516,8 +519,8 @@ function StripPanel({
       <div className="gc-res-empty-strip">
         <ResultGelIcon className="gc-res-empty-icon" />
         <div className="gc-res-empty-copy">
-          <strong>{stripIndex === 0 ? 'Add a gel or Western-blot image' : `Add image for strip ${stripIndex + 1}`}</strong>
-          <span>Drop a PNG, JPEG, WebP or 16-bit scientific TIFF here, or choose a file to start annotating lanes, MW ladder and bands.</span>
+          <strong>{stripIndex === 0 ? 'Drop a gel or Western-blot image' : `Choose image for strip ${stripIndex + 1}`}</strong>
+          <span>PNG, JPEG, WebP or 16-bit scientific TIFF — your original file is never altered.</span>
         </div>
         {editable && (
           <div className="gc-res-empty-actions">
@@ -526,7 +529,7 @@ function StripPanel({
             </button>
             {stripCount > 1 && (
               <button type="button" className="btn btn-sm" onClick={onRemoveStrip}>
-                <Trash2 /> Remove strip
+                <Trash2 /> Remove
               </button>
             )}
           </div>
@@ -535,110 +538,16 @@ function StripPanel({
     );
   }
 
+  const toolsPinned = adjustPop.open || cropping;
+
   return (
     <div className="gc-res-strip-block">
-      {editable && (
-        <div className="gc-res-strip-bar">
-          <input
-            className="gc-res-strip-label-input"
-            aria-label={`Strip ${stripIndex + 1} target or antibody label`}
-            placeholder={data.kind === 'blot' ? 'Target (e.g. IB: α-GFP)' : 'Gel label (optional)'}
-            value={strip.label}
-            onChange={(e) => onChangeStrip({ label: e.target.value })}
-          />
-          <div className="gc-res-strip-tools">
-            <button
-              type="button"
-              className={`gc-res-chipbtn ${strip.invert ? 'is-active' : ''}`}
-              aria-pressed={!!strip.invert}
-              title="Invert light/dark (non-destructive)"
-              onClick={() => onChangeStrip({ invert: !strip.invert })}
-            >
-              <Contrast /> Invert
-            </button>
-            <button
-              ref={adjustPop.ref}
-              type="button"
-              className={`gc-res-chipbtn ${(strip.contrast ?? 0) !== 0 || (strip.brightness ?? 0) !== 0 ? 'is-active' : ''}`}
-              title="Non-destructive contrast & exposure"
-              onClick={adjustPop.toggle}
-            >
-              <SunMedium /> Adjust
-            </button>
-            {adjustPop.open && (
-              <Popover anchor={adjustPop.ref.current} onClose={adjustPop.close}>
-                <div className="gc-res-adjust-pop">
-                  <label className="gc-res-slider-row">
-                    <span>Contrast ({strip.contrast ?? 0})</span>
-                    <input
-                      type="range"
-                      min={-50}
-                      max={100}
-                      value={strip.contrast ?? 0}
-                      onChange={(e) => onChangeStrip({ contrast: Number(e.target.value) })}
-                    />
-                  </label>
-                  <label className="gc-res-slider-row">
-                    <span>Exposure ({strip.brightness ?? 0})</span>
-                    <input
-                      type="range"
-                      min={-50}
-                      max={50}
-                      value={strip.brightness ?? 0}
-                      onChange={(e) => onChangeStrip({ brightness: Number(e.target.value) })}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => onChangeStrip({ contrast: 0, brightness: 0, invert: false })}
-                  >
-                    Reset image look
-                  </button>
-                </div>
-              </Popover>
-            )}
-            <button
-              type="button"
-              className={`gc-res-chipbtn ${cropping ? 'is-active' : ''}`}
-              aria-pressed={cropping}
-              title="Crop membrane or gel region non-destructively"
-              onClick={() => setCropping((v) => !v)}
-            >
-              <Crop /> {cropping ? 'Done crop' : 'Crop'}
-            </button>
-            {strip.crop && cropping && (
-              <button type="button" className="gc-res-chipbtn" onClick={() => onChangeStrip({ crop: undefined })}>
-                Reset crop
-              </button>
-            )}
-            <button
-              type="button"
-              className={`gc-res-chipbtn ${strip.quantify ? 'is-active' : ''}`}
-              aria-pressed={!!strip.quantify}
-              title="Measure relative background-subtracted band intensity per lane"
-              onClick={() => onChangeStrip({ quantify: !strip.quantify })}
-            >
-              <BarChart3 /> Quantify
-            </button>
-            <button type="button" className="gc-res-chipbtn" title="Replace image file" onClick={onChooseFile}>
-              <ImagePlus /> Replace
-            </button>
-            {stripCount > 1 && (
-              <button type="button" className="gc-res-chipbtn is-danger" aria-label="Remove strip" title="Remove strip" onClick={onRemoveStrip}>
-                <Trash2 />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       <div className="gc-res-grid-row">
         {/* LEFT COLUMN: Molecular Weight / Ladder Ruler */}
         <div
           ref={rulerRef}
           className={`gc-res-ruler ${editable ? 'is-editable' : ''}`}
-          title={editable ? `Click empty space to add a ${data.unit} ladder tick, or drag ticks to align with ladder bands` : undefined}
+          title={editable ? `Click empty space to add a ${data.unit} marker, or drag markers vertically` : undefined}
           onClick={(e) => {
             if (!editable || e.target !== e.currentTarget) return;
             const rect = e.currentTarget.getBoundingClientRect();
@@ -647,7 +556,7 @@ function StripPanel({
             const suggested = est ? String(Math.round(est)) : data.unit === 'kDa' ? '50' : data.unit === 'kb' ? '1' : '500';
             void promptDialog({
               title: `Add ladder marker (${data.unit})`,
-              label: `Molecular weight / size (${data.unit})`,
+              label: `Size (${data.unit})`,
               defaultValue: suggested,
               confirmLabel: 'Add marker',
             }).then((val) => {
@@ -660,7 +569,7 @@ function StripPanel({
             });
           }}
         >
-          {(stripIndex === 0 || strip.ladder.length > 0) && <span className="gc-res-unit-tag">{data.unit}</span>}
+          {strip.ladder.length > 0 && <span className="gc-res-unit-tag">{data.unit}</span>}
           {strip.ladder.map((m) => (
             <div
               key={m.id}
@@ -696,7 +605,7 @@ function StripPanel({
                   type="button"
                   className="gc-res-tick-btn"
                   aria-label={`${m.size} ${data.unit} ladder marker`}
-                  title={editable ? 'Drag vertically to align · Double-click to edit or remove' : `${m.size} ${data.unit}`}
+                  title={editable ? 'Drag to align · Double-click to edit' : `${m.size} ${data.unit}`}
                   onDoubleClick={(e) => {
                     if (!editable) return;
                     e.stopPropagation();
@@ -725,18 +634,19 @@ function StripPanel({
               )}
             </div>
           ))}
-          {stripIndex === 0 && strip.ladder.length === 0 && editable && (
-            <span className="gc-res-ruler-hint">Click or pick a ladder</span>
-          )}
         </div>
 
-        {/* CENTER COLUMN: Gel / Blot Image Stage */}
+        {/* CENTER COLUMN: Gel / Blot Image Stage (click any band to label) */}
         <div
           ref={stageRef}
-          className={`gc-res-stage ${annotateMode && editable ? 'is-annotating' : ''}`}
+          className={`gc-res-stage ${editable && !cropping ? 'is-annotating' : ''}`}
           style={{ aspectRatio: cropping && resolved.width && resolved.height ? `${resolved.width} / ${resolved.height}` : `${aspect}` }}
           onPointerMove={(e) => {
-            if (!editable || !annotateMode || cropping) {
+            if (!editable || cropping) {
+              if (hoverBandInfo) setHoverBandInfo(null);
+              return;
+            }
+            if ((e.target as HTMLElement).closest('.gc-res-float-tools, .gc-res-band-pin')) {
               if (hoverBandInfo) setHoverBandInfo(null);
               return;
             }
@@ -744,21 +654,12 @@ function StripPanel({
             const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
             const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
             const est = estimateBandSize(strip.ladder, ny);
-            setHoverBandInfo({ x: nx, y: ny, est: est ? `≈ ${formatSize(est, data.unit)}` : 'Click band' });
+            setHoverBandInfo({ x: nx, y: ny, est: est ? `≈ ${formatSize(est, data.unit)}` : '+ Label band' });
           }}
           onPointerLeave={() => setHoverBandInfo(null)}
           onClick={(e) => {
-            if (!editable || cropping || !annotateMode) return;
-            if ((e.target as HTMLElement).closest('.gc-res-band-pin, .gc-res-band-pop')) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            addBandAt(
-              Math.min(0.98, Math.max(0.02, (e.clientX - rect.left) / rect.width)),
-              Math.min(0.98, Math.max(0.02, (e.clientY - rect.top) / rect.height)),
-            );
-          }}
-          onDoubleClick={(e) => {
-            if (!editable || cropping || annotateMode) return;
-            if ((e.target as HTMLElement).closest('.gc-res-band-pin, .gc-res-band-pop')) return;
+            if (!editable || cropping) return;
+            if ((e.target as HTMLElement).closest('.gc-res-band-pin, .gc-res-band-pop, .gc-res-float-tools')) return;
             const rect = e.currentTarget.getBoundingClientRect();
             addBandAt(
               Math.min(0.98, Math.max(0.02, (e.clientX - rect.left) / rect.width)),
@@ -766,6 +667,124 @@ function StripPanel({
             );
           }}
         >
+          {/* Quiet Contextual Floating Strip Pill (appears on hover/focus) */}
+          {editable && (
+            <div className={`gc-res-float-tools ${toolsPinned ? 'is-pinned' : ''}`} onClick={(e) => e.stopPropagation()}>
+              <button
+                ref={adjustPop.ref}
+                type="button"
+                className={`gc-res-float-btn ${hasAdjustments || adjustPop.open ? 'is-active' : ''}`}
+                aria-label="Image adjustments and strip options"
+                title="Invert, contrast, exposure & replace image"
+                onClick={adjustPop.toggle}
+              >
+                <SlidersHorizontal />
+              </button>
+              {adjustPop.open && (
+                <Popover anchor={adjustPop.ref.current} onClose={adjustPop.close} placement="bottom-end">
+                  <div className="gc-res-adjust-pop">
+                    <button
+                      type="button"
+                      className={`menu-item ${strip.invert ? 'is-checked' : ''}`}
+                      onClick={() => onChangeStrip({ invert: !strip.invert })}
+                    >
+                      <Contrast /> Invert light / dark
+                      {strip.invert && <Check className="gc-res-menu-check" />}
+                    </button>
+                    <div className="gc-res-sliders">
+                      <label className="gc-res-slider-row">
+                        <span>Contrast ({strip.contrast ?? 0})</span>
+                        <input
+                          type="range"
+                          min={-50}
+                          max={100}
+                          value={strip.contrast ?? 0}
+                          onChange={(e) => onChangeStrip({ contrast: Number(e.target.value) })}
+                        />
+                      </label>
+                      <label className="gc-res-slider-row">
+                        <span>Exposure ({strip.brightness ?? 0})</span>
+                        <input
+                          type="range"
+                          min={-50}
+                          max={50}
+                          value={strip.brightness ?? 0}
+                          onChange={(e) => onChangeStrip({ brightness: Number(e.target.value) })}
+                        />
+                      </label>
+                      {hasAdjustments && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => onChangeStrip({ contrast: 0, brightness: 0, invert: false })}
+                        >
+                          Reset image look
+                        </button>
+                      )}
+                    </div>
+                    <div className="menu-sep" />
+                    <button
+                      type="button"
+                      className="menu-item"
+                      onClick={() => {
+                        adjustPop.close();
+                        onChooseFile();
+                      }}
+                    >
+                      <ImagePlus /> Replace image…
+                    </button>
+                    {stripCount > 1 && (
+                      <button
+                        type="button"
+                        className="menu-item is-danger"
+                        onClick={() => {
+                          adjustPop.close();
+                          onRemoveStrip();
+                        }}
+                      >
+                        <Trash2 /> Remove strip
+                      </button>
+                    )}
+                  </div>
+                </Popover>
+              )}
+
+              <button
+                type="button"
+                className={`gc-res-float-btn ${cropping || strip.crop ? 'is-active' : ''}`}
+                aria-pressed={cropping}
+                aria-label={cropping ? 'Finish cropping' : 'Crop image'}
+                title={cropping ? 'Finish cropping' : 'Crop gel or membrane'}
+                onClick={() => setCropping((v) => !v)}
+              >
+                <Crop />
+                {cropping && <span>Done</span>}
+              </button>
+              {cropping && strip.crop && (
+                <button
+                  type="button"
+                  className="gc-res-float-btn"
+                  aria-label="Reset crop"
+                  title="Reset crop"
+                  onClick={() => onChangeStrip({ crop: undefined })}
+                >
+                  <span>Reset</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={`gc-res-float-btn ${strip.quantify ? 'is-active' : ''}`}
+                aria-pressed={!!strip.quantify}
+                aria-label="Quantify relative lane intensity"
+                title="Quantify relative lane intensity"
+                onClick={() => onChangeStrip({ quantify: !strip.quantify })}
+              >
+                <BarChart3 />
+              </button>
+            </div>
+          )}
+
           {resolved.error ? (
             <div className="gc-res-img-error">{resolved.error}</div>
           ) : !resolved.url ? (
@@ -833,7 +852,7 @@ function StripPanel({
                     className={`gc-res-band-pin ${isInline ? 'is-inline' : 'is-margin'} ${isSelected ? 'is-selected' : ''}`}
                     style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%` }}
                     aria-label={`Band ${b.label}${b.mw ? ` (${b.mw})` : ''}`}
-                    title={editable ? 'Click to edit band · Drag to reposition' : `${b.label}${b.mw ? ` (${b.mw})` : ''}`}
+                    title={editable ? 'Click to edit · Drag to move' : `${b.label}${b.mw ? ` (${b.mw})` : ''}`}
                     onPointerDown={(e) => startBandDrag(e, b)}
                   >
                     <span className="gc-res-band-arrow" aria-hidden="true">
@@ -849,8 +868,8 @@ function StripPanel({
                 );
               })}
 
-              {/* Live hover crosshair + interpolated MW preview when Annotate band mode is active */}
-              {hoverBandInfo && (
+              {/* Gentle hover guide showing estimated MW or click prompt */}
+              {hoverBandInfo && !activeBand && (
                 <div className="gc-res-hover-guide" style={{ top: `${hoverBandInfo.y * 100}%` }} aria-hidden="true">
                   <span style={{ left: `${hoverBandInfo.x * 100}%` }}>{hoverBandInfo.est}</span>
                 </div>
@@ -861,7 +880,7 @@ function StripPanel({
                 <Popover anchor={bandAnchorRect} onClose={() => setActiveBandId(null)}>
                   <div className="gc-res-band-pop" onClick={(e) => e.stopPropagation()}>
                     <div className="gc-res-band-pop-head">
-                      <strong>Edit band annotation</strong>
+                      <strong>Band label</strong>
                       <button
                         type="button"
                         className="icon-btn icon-btn-sm"
@@ -875,7 +894,7 @@ function StripPanel({
                       <input
                         className="input"
                         aria-label="Band name or protein"
-                        placeholder="Protein / band name (e.g. GFP)"
+                        placeholder="Protein / band (e.g. GFP)"
                         value={activeBand.label}
                         autoFocus
                         onChange={(e) =>
@@ -895,7 +914,7 @@ function StripPanel({
                         <input
                           className="input"
                           aria-label="Band molecular weight or size"
-                          placeholder={`MW / size (e.g. 54 ${data.unit})`}
+                          placeholder={`Size (e.g. 54 ${data.unit})`}
                           value={activeBand.mw ?? ''}
                           onChange={(e) =>
                             onChangeStrip((s) => ({
@@ -914,7 +933,7 @@ function StripPanel({
                           <button
                             type="button"
                             className="btn btn-sm"
-                            title="Estimate MW from ladder ticks"
+                            title="Estimate size from ladder ticks"
                             onClick={() => {
                               const est = estimateBandSize(strip.ladder, activeBand.y);
                               if (est) {
@@ -976,9 +995,18 @@ function StripPanel({
           )}
         </div>
 
-        {/* RIGHT COLUMN: Strip Target Label & Publication Band Callouts */}
+        {/* RIGHT COLUMN: Inline Probe Label & Publication Band Callouts */}
         <div className="gc-res-callouts">
-          {strip.label && !marginCallouts.length && <span className="gc-res-strip-side-label">{strip.label}</span>}
+          {(editable || strip.label.trim()) && (
+            <input
+              className={`gc-res-probe-input ${marginCallouts.length > 0 ? 'is-top' : 'is-centered'} ${!strip.label.trim() ? 'is-empty' : ''}`}
+              aria-label={`Strip ${stripIndex + 1} probe or antibody label`}
+              placeholder={editable ? (data.kind === 'blot' ? 'Probe (e.g. IB: α-GFP)' : 'Gel label…') : ''}
+              value={strip.label}
+              readOnly={!editable}
+              onChange={(e) => onChangeStrip({ label: e.target.value })}
+            />
+          )}
           {marginCallouts.length > 0 && (
             <>
               <svg className="gc-res-callout-lines" viewBox={`0 0 26 ${stageH}`} preserveAspectRatio="none" aria-hidden="true">
@@ -1049,10 +1077,10 @@ async function exportResultPng(
     const img = imgMap.get(s.id)!;
     const [x0, y0, x1, y1] = s.crop ?? [0, 0, 1, 1];
     const ar = ((img.naturalWidth || 800) * Math.max(0.05, x1 - x0)) / ((img.naturalHeight || 400) * Math.max(0.05, y1 - y0));
-    return Math.round(Math.min(480, Math.max(120, stageW / ar)));
+    return Math.round(Math.min(480, Math.max(110, stageW / ar)));
   });
 
-  const gapH = 18;
+  const gapH = 14;
   const densH = (s: ResultStrip) => (s.quantify ? 26 : 0);
   const totalStripsH = stripHeights.reduce((acc, h, idx) => acc + h + densH(loadedStrips[idx]) + (idx > 0 ? gapH : 0), 0);
   const captionH = data.caption ? 34 : 14;
@@ -1083,7 +1111,7 @@ async function exportResultPng(
     ctx.save();
     ctx.translate(lx, laneBaseY);
     ctx.fillStyle = '#0f172a';
-    ctx.font = `${lane.isLadder ? '600' : '650'} 13px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.font = `${lane.isLadder ? 'italic 600' : '650'} 13px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     if (data.laneAngle === 45) {
       ctx.rotate(-Math.PI / 4);
       ctx.textAlign = 'left';
@@ -1141,7 +1169,6 @@ async function exportResultPng(
     ctx.lineWidth = 1.2;
     ctx.strokeRect(leftW, curY, stageW, sh);
 
-    // Unit + ladder ticks on left
     if (s.ladder.length > 0) {
       ctx.fillStyle = '#475569';
       ctx.font = '700 11px ui-sans-serif, -apple-system, sans-serif';
@@ -1165,7 +1192,6 @@ async function exportResultPng(
       ctx.fillText(String(m.size), leftW - 9, my);
     }
 
-    // Band pins on gel
     for (const b of s.bands) {
       const bx = leftW + b.x * stageW;
       const by = curY + b.y * sh;
@@ -1180,8 +1206,20 @@ async function exportResultPng(
       ctx.fillText(txt, bx + 3, by);
     }
 
-    // Right margin callouts
-    const callouts = layoutMarginCallouts(s.bands, sh);
+    const hasProbe = Boolean(s.label.trim());
+    const callouts = layoutMarginCallouts(s.bands, sh, hasProbe);
+    if (hasProbe) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '700 12.5px ui-sans-serif, -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      if (callouts.length > 0) {
+        ctx.textBaseline = 'top';
+        ctx.fillText(s.label.trim(), leftW + stageW + 10, curY + 2);
+      } else {
+        ctx.textBaseline = 'middle';
+        ctx.fillText(s.label.trim(), leftW + stageW + 12, curY + sh / 2);
+      }
+    }
     for (const { band, yPx, targetYPx } of callouts) {
       ctx.strokeStyle = '#334155';
       ctx.lineWidth = 1.3;
@@ -1198,13 +1236,6 @@ async function exportResultPng(
       ctx.textBaseline = 'middle';
       const label = [band.label || 'Band', band.mw ? `(${band.mw})` : ''].filter(Boolean).join(' ');
       ctx.fillText(label, leftW + stageW + 30, curY + yPx);
-    }
-    if (s.label && !callouts.length) {
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '700 13px ui-sans-serif, -apple-system, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(s.label, leftW + stageW + 12, curY + sh / 2);
     }
 
     if (s.quantify) {
@@ -1238,19 +1269,148 @@ async function exportResultPng(
   return new Promise<Blob | null>((done) => c.toBlob(done, 'image/png'));
 }
 
+/** Dialog to bulk-edit lanes and link stocks when desired (opened from the ⋯ menu). */
+function LanesDialog({
+  getData,
+  update,
+  linkLookup,
+  close,
+}: {
+  getData: () => ResultData;
+  update: (fn: (d: ResultData) => ResultData) => void;
+  linkLookup: (ref: string) => { label: string; open: () => void } | null;
+  close: () => void;
+}) {
+  const [, bump] = useState(0);
+  const mutate = (fn: (d: ResultData) => ResultData) => {
+    update(fn);
+    bump((n) => n + 1);
+  };
+  const d = getData();
+  return (
+    <Dialog
+      title="Lanes & linked stocks"
+      icon={<ResultGelIcon className="gc-dialog-icon" />}
+      onClose={close}
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              mutate((x) => ({
+                ...x,
+                lanes: [...x.lanes, { id: newResultId('l'), name: `Sample ${x.lanes.length}` }],
+              }))
+            }
+          >
+            <Plus /> Add lane
+          </button>
+          <button type="button" className="btn btn-primary" onClick={close}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <ol className="gc-res-lanes-editor">
+        {d.lanes.map((lane, i) => {
+          const linked = lane.ref ? linkLookup(lane.ref) : null;
+          return (
+            <li key={lane.id}>
+              <span className="gc-res-lane-num">{i + 1}</span>
+              <input
+                className="input"
+                aria-label={`Lane ${i + 1} name`}
+                value={lane.name}
+                onChange={(e) =>
+                  mutate((x) => ({
+                    ...x,
+                    lanes: x.lanes.map((l) => (l.id === lane.id ? { ...l, name: e.target.value } : l)),
+                  }))
+                }
+              />
+              <button
+                type="button"
+                className={`gc-res-chipbtn ${lane.isLadder ? 'is-active' : ''}`}
+                onClick={() =>
+                  mutate((x) => ({
+                    ...x,
+                    lanes: x.lanes.map((l) => (l.id === lane.id ? { ...l, isLadder: !l.isLadder || undefined } : l)),
+                  }))
+                }
+              >
+                Ladder
+              </button>
+              {lane.ref ? (
+                <button
+                  type="button"
+                  className="gc-res-chipbtn is-active"
+                  title={`Unlink ${linked?.label ?? lane.ref}`}
+                  onClick={() =>
+                    mutate((x) => ({
+                      ...x,
+                      lanes: x.lanes.map((l) => (l.id === lane.id ? { ...l, ref: undefined } : l)),
+                    }))
+                  }
+                >
+                  <Link2Off /> {lane.ref}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="gc-res-chipbtn"
+                  onClick={() =>
+                    openDialog((closePicker) => (
+                      <StockPicker
+                        close={closePicker}
+                        title={`Link Lane ${i + 1} (${lane.name}) to a stock`}
+                        onPick={({ item }) =>
+                          mutate((x) => ({
+                            ...x,
+                            lanes: x.lanes.map((l) =>
+                              l.id === lane.id
+                                ? { ...l, ref: item.id, name: /^Sample \d+$/.test(l.name) && item.name ? item.name : l.name }
+                                : l,
+                            ),
+                          }))
+                        }
+                      />
+                    ))
+                  }
+                >
+                  <TestTubes /> Stock
+                </button>
+              )}
+              {d.lanes.length > 1 && (
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-sm"
+                  aria-label={`Remove lane ${i + 1}`}
+                  onClick={() => mutate((x) => ({ ...x, lanes: x.lanes.filter((l) => l.id !== lane.id) }))}
+                >
+                  <X />
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </Dialog>
+  );
+}
+
 export function ResultView({ node, updateAttributes, editor, getPos, deleteNode }: NodeViewProps) {
   const editable = useEditorState({ editor, selector: (s) => s.editor.isEditable });
   const ctx = useDocContext();
   const linkLookup = useLinkLookup(ctx.path);
   const data = useMemo(() => normalizeResult(node.attrs.data), [node.attrs.data]);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const lanesTrackRef = useRef<HTMLDivElement>(null);
   const imgMapRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const ladderPop = usePopover();
-  const lanesPop = usePopover();
 
-  const [annotateMode, setAnnotateMode] = useState(true);
   const [draggingOver, setDraggingOver] = useState(false);
 
   const current = useCallback((): ResultData => {
@@ -1269,6 +1429,14 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const focusLane = (index: number) => {
+    requestAnimationFrame(() => {
+      const el = rootRef.current?.querySelector<HTMLInputElement>(`[data-lane-idx="${index}"]`);
+      el?.focus();
+      el?.select();
+    });
+  };
+
   const chooseFileForStrip = async (stripId: string) => {
     const files = await pickFiles({ accept: 'image/*,.tif,.tiff,.heic,.heif', multiple: false });
     if (!files[0]) return;
@@ -1282,6 +1450,15 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
     } catch (err) {
       toast(`Could not attach image: ${(err as Error).message}`, 'error');
     }
+  };
+
+  const addStrip = () => {
+    const id = newResultId('s');
+    update((d) => ({
+      ...d,
+      strips: [...d.strips, { id, src: '', label: d.kind === 'blot' ? 'IB: loading control' : '', ladder: [], bands: [] }],
+    }));
+    void chooseFileForStrip(id);
   };
 
   const onDropFile = async (e: DragEvent<HTMLDivElement>) => {
@@ -1314,7 +1491,6 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
     }
   };
 
-  // Dragging a lane's horizontal position pin
   const startLaneDrag = (e: ReactPointerEvent, laneId: string) => {
     if (!editable) return;
     e.preventDefault();
@@ -1339,80 +1515,168 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
     target.addEventListener('pointerup', onUp);
   };
 
-  const hasAnyImage = data.strips.some((s) => !!s.src);
-
-  const moreMenu = (): MenuItemSpec[] => [
-    {
-      label: data.laneAngle === 45 ? 'Horizontal lane labels' : '45° angled lane labels',
-      icon: <SlidersHorizontal />,
-      onSelect: () => update((d) => ({ ...d, laneAngle: d.laneAngle === 45 ? 0 : 45 })),
-    },
-    {
-      label: 'Reset lane spacing',
-      icon: <Ruler />,
-      onSelect: () => update((d) => ({ ...d, lanes: d.lanes.map(({ x: _x, ...rest }) => rest) })),
-    },
-    {
-      label: 'Add condition row (+ / −)…',
-      icon: <Plus />,
-      onSelect: () =>
-        void promptDialog({
-          title: 'Add condition row',
-          label: 'Treatment or condition (e.g. IPTG, Dox, MG132)',
-          defaultValue: 'IPTG',
-          confirmLabel: 'Add row',
-        }).then((cond) => {
-          const c = cond?.trim();
-          if (!c) return;
+  const linkLaneToStock = (lane: ResultLane, index: number) =>
+    openDialog((close) => (
+      <StockPicker
+        close={close}
+        title={`Link Lane ${index + 1} (${lane.name}) to a stock`}
+        onPick={({ item }) =>
           update((d) => ({
             ...d,
-            conditionRows: [...new Set([...(d.conditionRows ?? []), c])],
-          }));
-        }),
+            lanes: d.lanes.map((l) =>
+              l.id === lane.id ? { ...l, ref: item.id, name: /^Sample \d+$/.test(l.name) && item.name ? item.name : l.name } : l,
+            ),
+          }))
+        }
+      />
+    ));
+
+  const laneMenu = (lane: ResultLane, index: number): MenuItemSpec[] => [
+    {
+      label: lane.ref ? 'Link to another stock…' : 'Link to a stock…',
+      icon: <TestTubes />,
+      onSelect: () => linkLaneToStock(lane, index),
+    },
+    ...(lane.ref
+      ? ([
+          {
+            label: 'Unlink stock',
+            icon: <Link2Off />,
+            onSelect: () => update((d) => ({ ...d, lanes: d.lanes.map((l) => (l.id === lane.id ? { ...l, ref: undefined } : l)) })),
+          },
+        ] as MenuItemSpec[])
+      : []),
+    {
+      label: lane.isLadder ? 'Unmark ladder lane' : 'Mark as ladder lane',
+      icon: <Ruler />,
+      onSelect: () => update((d) => ({ ...d, lanes: d.lanes.map((l) => (l.id === lane.id ? { ...l, isLadder: !l.isLadder || undefined } : l)) })),
     },
     {
-      label: 'Add blot strip below…',
-      icon: <ImagePlus />,
+      label: 'Insert lane to the right',
+      icon: <Plus />,
       onSelect: () => {
-        const id = newResultId('s');
-        update((d) => ({
-          ...d,
-          strips: [...d.strips, { id, src: '', label: 'IB: loading control', ladder: [], bands: [] }],
-        }));
-        void chooseFileForStrip(id);
+        update((d) => {
+          const next = [...d.lanes];
+          next.splice(index + 1, 0, { id: newResultId('l'), name: `Sample ${d.lanes.length}` });
+          return { ...d, lanes: next };
+        });
+        focusLane(index + 1);
       },
     },
-    'sep',
+    ...(data.lanes.length > 1
+      ? ([
+          'sep',
+          {
+            label: 'Remove lane',
+            icon: <Trash2 />,
+            danger: true,
+            onSelect: () => update((d) => ({ ...d, lanes: d.lanes.filter((l) => l.id !== lane.id) })),
+          },
+        ] as MenuItemSpec[])
+      : []),
+  ];
+
+  const hasAnyImage = data.strips.some((s) => !!s.src);
+  const hasLadder = (data.strips[0]?.ladder.length ?? 0) > 0;
+  const hasCustomLaneX = data.lanes.some((l) => l.x !== undefined);
+
+  const exportPng = () => {
+    void exportResultPng(current(), imgMapRef.current).then((blob) => {
+      if (!blob) return toast('Load an image first to export.', 'error');
+      downloadBlob(blob, `${sanitizeFileName(current().title.trim() || 'result-figure')}.png`);
+    });
+  };
+
+  const moreMenu = (): MenuItemSpec[] => [
+    ...(editable
+      ? ([
+          {
+            label: 'Edit lanes & link stocks…',
+            icon: <TestTubes />,
+            onSelect: () => openDialog((close) => <LanesDialog getData={current} update={update} linkLookup={linkLookup} close={close} />),
+          },
+          {
+            label: 'Add condition row (+ / −)…',
+            icon: <Plus />,
+            onSelect: () =>
+              void promptDialog({
+                title: 'Add condition row',
+                label: 'Treatment or condition (e.g. IPTG, Dox, MG132)',
+                defaultValue: 'IPTG',
+                confirmLabel: 'Add row',
+              }).then((cond) => {
+                const c = cond?.trim();
+                if (!c) return;
+                update((d) => ({
+                  ...d,
+                  conditionRows: [...new Set([...(d.conditionRows ?? []), c])],
+                }));
+              }),
+          },
+          {
+            label: 'Add blot strip below…',
+            icon: <ImagePlus />,
+            onSelect: addStrip,
+          },
+          {
+            label: data.laneAngle === 45 ? 'Horizontal lane labels' : '45° angled lane labels',
+            icon: <SlidersHorizontal />,
+            onSelect: () => update((d) => ({ ...d, laneAngle: d.laneAngle === 45 ? 0 : 45 })),
+          },
+          ...(hasCustomLaneX
+            ? ([
+                {
+                  label: 'Reset lane spacing',
+                  icon: <Ruler />,
+                  onSelect: () => update((d) => ({ ...d, lanes: d.lanes.map(({ x: _x, ...rest }) => rest) })),
+                },
+              ] as MenuItemSpec[])
+            : []),
+          'sep',
+        ] as MenuItemSpec[])
+      : []),
+    {
+      label: 'Export annotated PNG',
+      icon: <Download />,
+      disabled: !hasAnyImage,
+      onSelect: exportPng,
+    },
     {
       label: 'Copy lane & band summary',
-      icon: <Check />,
+      icon: <Copy />,
       onSelect: () => {
-        void writeClipboard(toDelimited(resultTable(data))).then(() => toast('Copied result table to clipboard.', 'success'));
+        void writeClipboard(toDelimited(resultTable(current()))).then(() => toast('Copied result table to clipboard.', 'success'));
       },
     },
     ...(editable
       ? ([
           'sep',
           {
-            label: 'Delete result block',
+            label: 'Delete result',
             icon: <Trash2 />,
             danger: true,
-            onSelect: () =>
-              void confirmDialog({
-                title: 'Delete this result figure?',
-                message: 'The attached image file stays in your notebook folder.',
-                confirmLabel: 'Delete block',
-                danger: true,
-              }).then((ok) => ok && deleteNode()),
+            onSelect: () => deleteNode(),
           },
         ] as MenuItemSpec[])
       : []),
   ];
 
+  const onLaneKey = (e: ReactKeyboardEvent<HTMLInputElement>, i: number) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (i + 1 < data.lanes.length) focusLane(i + 1);
+      else e.currentTarget.blur();
+    }
+  };
+
   return (
     <NodeViewWrapper
       className={`gc-res ${draggingOver ? 'is-drop-target' : ''}`}
       data-drag-handle=""
+      onFocus={() => {
+        const pos = getPos();
+        if (typeof pos === 'number') rememberInsertionPoint(editor, pos + node.nodeSize);
+      }}
       onDragOver={(e: DragEvent<HTMLDivElement>) => {
         if (!editable) return;
         if (Array.from(e.dataTransfer.types).includes('Files')) {
@@ -1423,243 +1687,113 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
       onDragLeave={() => setDraggingOver(false)}
       onDrop={(e: DragEvent<HTMLDivElement>) => void onDropFile(e)}
     >
-      {/* ── Top Control Header ── */}
-      <div className="gc-res-head">
-        <ResultGelIcon className="gc-res-head-icon" />
-        <input
-          ref={titleRef}
-          className="gc-res-title"
-          aria-label="Result figure title"
-          placeholder={data.kind === 'blot' ? 'Western blot result (e.g. α-GFP expression)…' : 'Gel result (e.g. Colony PCR digest)…'}
-          value={data.title}
-          readOnly={!editable}
-          onChange={(e) => update((d) => ({ ...d, title: e.target.value }))}
-        />
+      <div ref={rootRef} contentEditable={false}>
+        {/* ── Calm Single-Row Header Bar (matches /buffer & /plate) ── */}
+        <div className="gc-buffer-bar gc-res-bar">
+          <ResultGelIcon className="gc-res-icon" />
+          <input
+            ref={titleRef}
+            className="gc-buffer-name"
+            aria-label="Result figure title"
+            placeholder={!editable ? 'Result' : 'Result title, e.g. α-GFP Western blot'}
+            value={data.title}
+            readOnly={!editable}
+            onChange={(e) => update((d) => ({ ...d, title: e.target.value }))}
+          />
 
-        <div className="gc-res-actions">
-          {editable && (
+          {editable && hasAnyImage && (
             <>
-              <select
-                className="gc-res-select"
-                aria-label="Result assay kind and molecular weight unit"
-                value={`${data.kind}:${data.unit}`}
-                onChange={(e) => {
-                  const [k, u] = e.target.value.split(':') as [ResultKind, ResultUnit];
-                  update((d) => ({ ...d, kind: k, unit: u }));
-                }}
-              >
-                <option value="blot:kDa">Blot (kDa)</option>
-                <option value="gel:kb">Gel (kb)</option>
-                <option value="gel:bp">Gel (bp)</option>
-                <option value="gel:kDa">SDS-PAGE (kDa)</option>
-              </select>
-
               <button
-                ref={lanesPop.ref}
+                ref={ladderPop.ref}
                 type="button"
-                className="btn btn-sm"
-                title="Add, rename, or link lanes to stocks"
-                onClick={lanesPop.toggle}
+                className="btn btn-sm gc-res-ladder-btn"
+                aria-label="Ladder"
+                title="Set molecular-weight or DNA ladder"
+                onClick={ladderPop.toggle}
               >
-                Lanes ({data.lanes.length})
+                <Ruler /> {hasLadder ? `Ladder · ${data.unit}` : 'Ladder'}
               </button>
-              {lanesPop.open && (
-                <Popover anchor={lanesPop.ref.current} onClose={lanesPop.close}>
-                  <div className="gc-res-lanes-pop">
-                    <div className="gc-res-pop-title">
-                      <strong>Lanes ({data.lanes.length})</strong>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() =>
-                          update((d) => ({
-                            ...d,
-                            lanes: [...d.lanes, { id: newResultId('l'), name: `Sample ${d.lanes.length}` }],
-                          }))
-                        }
-                      >
-                        <Plus /> Add lane
-                      </button>
-                    </div>
-                    <ol className="gc-res-lanes-editor">
-                      {data.lanes.map((lane, i) => {
-                        const linked = lane.ref ? linkLookup(lane.ref) : null;
-                        return (
-                          <li key={lane.id}>
-                            <span className="gc-res-lane-num">{i + 1}</span>
-                            <input
-                              className="input"
-                              aria-label={`Lane ${i + 1} name`}
-                              value={lane.name}
-                              onChange={(e) =>
-                                update((d) => ({
-                                  ...d,
-                                  lanes: d.lanes.map((l) => (l.id === lane.id ? { ...l, name: e.target.value } : l)),
-                                }))
-                              }
-                            />
-                            <button
-                              type="button"
-                              className={`gc-res-chipbtn ${lane.isLadder ? 'is-active' : ''}`}
-                              title="Mark as Molecular Weight Ladder lane"
-                              onClick={() =>
-                                update((d) => ({
-                                  ...d,
-                                  lanes: d.lanes.map((l) => (l.id === lane.id ? { ...l, isLadder: !l.isLadder || undefined } : l)),
-                                }))
-                              }
-                            >
-                              Ladder
-                            </button>
-                            {lane.ref ? (
-                              <button
-                                type="button"
-                                className="gc-res-chipbtn is-active"
-                                title={`Unlink ${linked?.label ?? lane.ref}`}
-                                onClick={() =>
-                                  update((d) => ({
-                                    ...d,
-                                    lanes: d.lanes.map((l) => (l.id === lane.id ? { ...l, ref: undefined } : l)),
-                                  }))
-                                }
-                              >
-                                <Link2Off /> {lane.ref}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="gc-res-chipbtn"
-                                title="Link lane to a Stock"
-                                onClick={() => {
-                                  lanesPop.close();
-                                  openDialog((close) => (
-                                    <StockPicker
-                                      close={close}
-                                      title={`Link Lane ${i + 1} (${lane.name}) to a stock`}
-                                      onPick={({ item }) =>
-                                        update((d) => ({
-                                          ...d,
-                                          lanes: d.lanes.map((l) =>
-                                            l.id === lane.id
-                                              ? { ...l, ref: item.id, name: /^Sample \d+$/.test(l.name) && item.name ? item.name : l.name }
-                                              : l,
-                                          ),
-                                        }))
-                                      }
-                                    />
-                                  ));
-                                }}
-                              >
-                                <Link2 /> Stock
-                              </button>
-                            )}
-                            {data.lanes.length > 1 && (
-                              <button
-                                type="button"
-                                className="icon-btn icon-btn-sm"
-                                aria-label={`Remove lane ${i + 1}`}
-                                onClick={() => update((d) => ({ ...d, lanes: d.lanes.filter((l) => l.id !== lane.id) }))}
-                              >
-                                <X />
-                              </button>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  </div>
-                </Popover>
-              )}
-
-              {hasAnyImage && (
-                <>
-                  <button
-                    ref={ladderPop.ref}
-                    type="button"
-                    className="btn btn-sm"
-                    title="Apply a standard protein or DNA ladder ruler"
-                    onClick={ladderPop.toggle}
-                  >
-                    <Ruler /> Ladder
-                  </button>
-                  {ladderPop.open && (
-                    <Popover anchor={ladderPop.ref.current} onClose={ladderPop.close}>
-                      <div className="gc-res-ladder-pop">
-                        <div className="gc-res-pop-sub">Load MW / bp ruler onto strip 1</div>
-                        {LADDER_PRESETS.map((p) => (
+              {ladderPop.open && (
+                <Popover anchor={ladderPop.ref.current} onClose={ladderPop.close} placement="bottom-end">
+                  <div className="gc-res-ladder-pop">
+                    <div className="gc-res-pop-unit-row">
+                      <span>Unit</span>
+                      <div className="gc-segmented" role="group" aria-label="Molecular weight or length unit">
+                        {(['kDa', 'kb', 'bp'] as ResultUnit[]).map((u) => (
                           <button
-                            key={p.id}
+                            key={u}
                             type="button"
-                            className="menu-item"
-                            onClick={() => {
-                              update((d) => ({
-                                ...d,
-                                kind: p.kind,
-                                unit: p.unit,
-                                strips: d.strips.map((s, idx) => (idx === 0 ? { ...s, ladder: buildLadderMarks(p.sizes) } : s)),
-                              }));
-                              ladderPop.close();
-                            }}
+                            className={data.unit === u ? 'active' : ''}
+                            onClick={() => update((d) => ({ ...d, unit: u, kind: u === 'kDa' ? d.kind : 'gel' }))}
                           >
-                            <Sparkles /> {p.label}
+                            {u}
                           </button>
                         ))}
-                        <div className="menu-sep" />
-                        <button
-                          type="button"
-                          className="menu-item"
-                          onClick={() => {
-                            ladderPop.close();
-                            void promptDialog({
-                              title: `Custom ladder sizes (${data.unit})`,
-                              label: 'Comma-separated sizes from top to bottom',
-                              defaultValue: data.unit === 'kDa' ? '250, 130, 100, 70, 55, 35, 25, 15' : '10, 6, 3, 2, 1.5, 1, 0.5',
-                              confirmLabel: 'Set ladder',
-                            }).then((txt) => {
-                              if (!txt) return;
-                              const nums = txt
-                                .split(/[\s,;]+/)
-                                .map(Number)
-                                .filter((n) => Number.isFinite(n) && n > 0);
-                              if (!nums.length) return;
-                              update((d) => ({
-                                ...d,
-                                strips: d.strips.map((s, idx) => (idx === 0 ? { ...s, ladder: buildLadderMarks(nums) } : s)),
-                              }));
-                            });
-                          }}
-                        >
-                          <Plus /> Custom sizes…
-                        </button>
-                        {data.strips[0]?.ladder.length > 0 && (
-                          <button
-                            type="button"
-                            className="menu-item is-danger"
-                            onClick={() => {
-                              update((d) => ({
-                                ...d,
-                                strips: d.strips.map((s, idx) => (idx === 0 ? { ...s, ladder: [] } : s)),
-                              }));
-                              ladderPop.close();
-                            }}
-                          >
-                            <Trash2 /> Clear ladder ticks
-                          </button>
-                        )}
                       </div>
-                    </Popover>
-                  )}
-
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${annotateMode ? 'btn-primary' : ''}`}
-                    aria-pressed={annotateMode}
-                    title="Click any band on the gel or blot to annotate its name and molecular weight"
-                    onClick={() => setAnnotateMode((v) => !v)}
-                  >
-                    <Target /> {annotateMode ? 'Click band to label' : 'Annotate bands'}
-                  </button>
-                </>
+                    </div>
+                    <div className="menu-sep" />
+                    {LADDER_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="menu-item"
+                        onClick={() => {
+                          update((d) => ({
+                            ...d,
+                            kind: p.kind,
+                            unit: p.unit,
+                            strips: d.strips.map((s, idx) => (idx === 0 ? { ...s, ladder: buildLadderMarks(p.sizes) } : s)),
+                          }));
+                          ladderPop.close();
+                        }}
+                      >
+                        <Sparkles /> {p.label}
+                      </button>
+                    ))}
+                    <div className="menu-sep" />
+                    <button
+                      type="button"
+                      className="menu-item"
+                      onClick={() => {
+                        ladderPop.close();
+                        void promptDialog({
+                          title: `Custom ladder sizes (${data.unit})`,
+                          label: 'Comma-separated sizes from top to bottom',
+                          defaultValue: data.unit === 'kDa' ? '250, 130, 100, 70, 55, 35, 25, 15' : '10, 6, 3, 2, 1.5, 1, 0.5',
+                          confirmLabel: 'Set ladder',
+                        }).then((txt) => {
+                          if (!txt) return;
+                          const nums = txt
+                            .split(/[\s,;]+/)
+                            .map(Number)
+                            .filter((n) => Number.isFinite(n) && n > 0);
+                          if (!nums.length) return;
+                          update((d) => ({
+                            ...d,
+                            strips: d.strips.map((s, idx) => (idx === 0 ? { ...s, ladder: buildLadderMarks(nums) } : s)),
+                          }));
+                        });
+                      }}
+                    >
+                      <Plus /> Custom sizes…
+                    </button>
+                    {hasLadder && (
+                      <button
+                        type="button"
+                        className="menu-item is-danger"
+                        onClick={() => {
+                          update((d) => ({
+                            ...d,
+                            strips: d.strips.map((s, idx) => (idx === 0 ? { ...s, ladder: [] } : s)),
+                          }));
+                          ladderPop.close();
+                        }}
+                      >
+                        <Trash2 /> Clear ladder
+                      </button>
+                    )}
+                  </div>
+                </Popover>
               )}
             </>
           )}
@@ -1667,16 +1801,12 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
           {hasAnyImage && (
             <button
               type="button"
-              className="btn btn-sm"
-              title="Download high-resolution annotated PNG figure"
-              onClick={() => {
-                void exportResultPng(data, imgMapRef.current).then((blob) => {
-                  if (!blob) return toast('Load an image first to export.', 'error');
-                  downloadBlob(blob, `${sanitizeFileName(data.title.trim() || 'result-figure')}.png`);
-                });
-              }}
+              className="icon-btn icon-btn-sm"
+              aria-label="Export PNG"
+              title="Export annotated PNG figure"
+              onClick={exportPng}
             >
-              <Download /> Export PNG
+              <Download />
             </button>
           )}
 
@@ -1684,189 +1814,196 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
             <MoreHorizontal />
           </MenuButton>
         </div>
-      </div>
 
-      {/* ── Publication Figure Mat ── */}
-      <div className="gc-res-figure-scroll">
-        <div className="gc-res-figure">
-          {hasAnyImage && (
-            <>
-              {/* Top Lane Headers aligned over the gel stage */}
-              <div className={`gc-res-grid-row is-lanes ${data.laneAngle === 45 ? 'is-angled' : ''}`}>
-                <div className="gc-res-lanes-left">
-                  {editable && (
-                    <button
-                      type="button"
-                      className="gc-res-mini-add"
-                      title="Add a lane"
-                      onClick={() =>
-                        update((d) => ({
-                          ...d,
-                          lanes: [...d.lanes, { id: newResultId('l'), name: `Sample ${d.lanes.length}` }],
-                        }))
-                      }
-                    >
-                      + Lane
-                    </button>
-                  )}
-                </div>
-                <div ref={lanesTrackRef} className="gc-res-lanes-track">
-                  {data.lanes.map((lane, i) => {
-                    const xPct = laneX(data.lanes, i) * 100;
-                    const linked = lane.ref ? linkLookup(lane.ref) : null;
-                    return (
-                      <div key={lane.id} className="gc-res-lane-col" style={{ left: `${xPct}%` } as CSSProperties}>
-                        <input
-                          className={`gc-res-lane-input ${lane.isLadder ? 'is-ladder' : ''}`}
-                          aria-label={`Lane ${i + 1} label`}
-                          value={lane.name}
-                          readOnly={!editable}
-                          size={Math.max(3, Math.min(16, lane.name.length + 1))}
-                          onChange={(e) =>
-                            update((d) => ({
-                              ...d,
-                              lanes: d.lanes.map((l) => (l.id === lane.id ? { ...l, name: e.target.value } : l)),
-                            }))
-                          }
-                        />
-                        {linked && (
-                          <button
-                            type="button"
-                            className="gc-res-lane-ref"
-                            title={`Open ${linked.label}`}
-                            onClick={() => linked.open()}
-                          >
-                            {lane.ref}
-                          </button>
-                        )}
-                        {editable && (
-                          <span
-                            className="gc-res-lane-grip"
-                            title={`Drag horizontally to align Lane ${i + 1} with well`}
-                            onPointerDown={(e) => startLaneDrag(e, lane.id)}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                <div />
-              </div>
-
-              {/* Optional Condition Matrix (+ / −) */}
-              {(data.conditionRows ?? []).map((cond) => (
-                <div key={cond} className="gc-res-grid-row is-cond">
-                  <div className="gc-res-cond-name">
-                    <span>{cond}</span>
-                    {editable && (
-                      <button
-                        type="button"
-                        className="gc-res-cond-del"
-                        aria-label={`Remove ${cond} condition row`}
-                        onClick={() =>
-                          update((d) => ({
-                            ...d,
-                            conditionRows: (d.conditionRows ?? []).filter((c) => c !== cond),
-                          }))
-                        }
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                  <div className="gc-res-cond-track">
+        {/* ── Clean Publication Figure Mat ── */}
+        <div className="gc-res-figure-scroll">
+          <div className="gc-res-figure">
+            {hasAnyImage && (
+              <>
+                {/* Top Lane Headers directly over wells */}
+                <div className={`gc-res-grid-row is-lanes ${data.laneAngle === 45 ? 'is-angled' : ''}`}>
+                  <div className="gc-res-lanes-left" />
+                  <div ref={lanesTrackRef} className="gc-res-lanes-track">
                     {data.lanes.map((lane, i) => {
-                      const val = lane.conditions?.[cond] ?? (lane.isLadder ? '' : '−');
+                      const xPct = laneX(data.lanes, i) * 100;
+                      const linked = lane.ref ? linkLookup(lane.ref) : null;
                       return (
-                        <button
-                          key={lane.id}
-                          type="button"
-                          className={`gc-res-cond-cell ${val === '+' ? 'is-plus' : ''}`}
-                          style={{ left: `${laneX(data.lanes, i) * 100}%` }}
-                          aria-label={`${cond} in ${lane.name}: ${val || 'empty'}`}
-                          disabled={!editable}
-                          onClick={() => {
-                            if (!editable) return;
-                            const next = val === '−' ? '+' : val === '+' ? '' : '−';
-                            update((d) => ({
-                              ...d,
-                              lanes: d.lanes.map((l) =>
-                                l.id === lane.id
-                                  ? { ...l, conditions: { ...(l.conditions ?? {}), [cond]: next } }
-                                  : l,
-                              ),
-                            }));
-                          }}
-                        >
-                          {val || '·'}
-                        </button>
+                        <div key={lane.id} className="gc-res-lane-col" style={{ left: `${xPct}%` } as CSSProperties}>
+                          <div className="gc-res-lane-head">
+                            <input
+                              data-lane-idx={i}
+                              className={`gc-res-lane-input ${lane.isLadder ? 'is-ladder' : ''}`}
+                              aria-label={`Lane ${i + 1} label`}
+                              value={lane.name}
+                              readOnly={!editable}
+                              size={Math.max(3, Math.min(16, lane.name.length + 1))}
+                              onChange={(e) =>
+                                update((d) => ({
+                                  ...d,
+                                  lanes: d.lanes.map((l) => (l.id === lane.id ? { ...l, name: e.target.value } : l)),
+                                }))
+                              }
+                              onKeyDown={(e) => onLaneKey(e, i)}
+                            />
+                            {editable && (
+                              <MenuButton
+                                items={() => laneMenu(lane, i)}
+                                className="gc-res-lane-more"
+                                title={`Lane ${i + 1} options`}
+                              >
+                                <MoreHorizontal />
+                              </MenuButton>
+                            )}
+                          </div>
+                          {linked && (
+                            <button
+                              type="button"
+                              className="gc-res-lane-ref"
+                              title={`Open ${linked.label}`}
+                              onClick={() => linked.open()}
+                            >
+                              {lane.ref}
+                            </button>
+                          )}
+                          {editable && (
+                            <span
+                              className="gc-res-lane-grip"
+                              title={`Drag sideways to align Lane ${i + 1} with well`}
+                              onPointerDown={(e) => startLaneDrag(e, lane.id)}
+                            />
+                          )}
+                        </div>
                       );
                     })}
                   </div>
-                  <div />
+                  <div className="gc-res-lanes-right">
+                    {editable && (
+                      <button
+                        type="button"
+                        className="gc-res-add-lane"
+                        aria-label="Add lane"
+                        title="Add a lane"
+                        onClick={() => {
+                          const nextIdx = data.lanes.length;
+                          update((d) => ({
+                            ...d,
+                            lanes: [...d.lanes, { id: newResultId('l'), name: `Sample ${d.lanes.length}` }],
+                          }));
+                          focusLane(nextIdx);
+                        }}
+                      >
+                        <Plus />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              ))}
-            </>
-          )}
 
-          {/* Gel / Blot Strips */}
-          {data.strips.map((strip, idx) => (
-            <StripPanel
-              key={strip.id}
-              strip={strip}
-              stripIndex={idx}
-              stripCount={data.strips.length}
-              data={data}
-              editable={editable}
-              annotateMode={annotateMode}
-              vault={ctx.vault}
-              folder={ctx.folder}
-              onChangeStrip={(patch) =>
-                update((d) => ({
-                  ...d,
-                  strips: d.strips.map((s) => (s.id === strip.id ? (typeof patch === 'function' ? patch(s) : { ...s, ...patch }) : s)),
-                }))
-              }
-              onChooseFile={() => void chooseFileForStrip(strip.id)}
-              onRemoveStrip={() => update((d) => ({ ...d, strips: d.strips.filter((s) => s.id !== strip.id) }))}
-              registerImageEl={(sid, el) => {
-                if (el) imgMapRef.current.set(sid, el);
-                else imgMapRef.current.delete(sid);
-              }}
-            />
-          ))}
+                {/* Optional Condition Matrix (+ / −) */}
+                {(data.conditionRows ?? []).map((cond) => (
+                  <div key={cond} className="gc-res-grid-row is-cond">
+                    <div className="gc-res-cond-name">
+                      <span>{cond}</span>
+                      {editable && (
+                        <button
+                          type="button"
+                          className="gc-res-cond-del"
+                          aria-label={`Remove ${cond} condition row`}
+                          onClick={() =>
+                            update((d) => ({
+                              ...d,
+                              conditionRows: (d.conditionRows ?? []).filter((c) => c !== cond),
+                            }))
+                          }
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                    <div className="gc-res-cond-track">
+                      {data.lanes.map((lane, i) => {
+                        const val = lane.conditions?.[cond] ?? (lane.isLadder ? '' : '−');
+                        return (
+                          <button
+                            key={lane.id}
+                            type="button"
+                            className={`gc-res-cond-cell ${val === '+' ? 'is-plus' : ''}`}
+                            style={{ left: `${laneX(data.lanes, i) * 100}%` }}
+                            aria-label={`${cond} in ${lane.name}: ${val || 'empty'}`}
+                            disabled={!editable}
+                            onClick={() => {
+                              if (!editable) return;
+                              const next = val === '−' ? '+' : val === '+' ? '' : '−';
+                              update((d) => ({
+                                ...d,
+                                lanes: d.lanes.map((l) =>
+                                  l.id === lane.id
+                                    ? { ...l, conditions: { ...(l.conditions ?? {}), [cond]: next } }
+                                    : l,
+                                ),
+                              }));
+                            }}
+                          >
+                            {val || '·'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div />
+                  </div>
+                ))}
+              </>
+            )}
+
+            {/* Gel / Blot Strips (stacked cleanly without chrome bars in between) */}
+            {data.strips.map((strip, idx) => (
+              <StripPanel
+                key={strip.id}
+                strip={strip}
+                stripIndex={idx}
+                stripCount={data.strips.length}
+                data={data}
+                editable={editable}
+                vault={ctx.vault}
+                folder={ctx.folder}
+                onChangeStrip={(patch) =>
+                  update((d) => ({
+                    ...d,
+                    strips: d.strips.map((s) => (s.id === strip.id ? (typeof patch === 'function' ? patch(s) : { ...s, ...patch }) : s)),
+                  }))
+                }
+                onChooseFile={() => void chooseFileForStrip(strip.id)}
+                onRemoveStrip={() => update((d) => ({ ...d, strips: d.strips.filter((s) => s.id !== strip.id) }))}
+                registerImageEl={(sid, el) => {
+                  if (el) imgMapRef.current.set(sid, el);
+                  else imgMapRef.current.delete(sid);
+                }}
+              />
+            ))}
+
+            {/* Quiet Figure Legend & Contextual "+ Strip" Action */}
+            {hasAnyImage && (editable || data.caption) && (
+              <div className={`gc-res-grid-row is-caption ${!data.caption ? 'is-empty-caption' : ''}`}>
+                <div />
+                <input
+                  className="gc-res-caption"
+                  aria-label="Figure legend or loading notes"
+                  placeholder={editable ? 'Add figure notes…' : ''}
+                  value={data.caption ?? ''}
+                  readOnly={!editable}
+                  onChange={(e) => update((d) => ({ ...d, caption: e.target.value || undefined }))}
+                />
+                <div className="gc-res-caption-actions">
+                  {editable && (
+                    <button type="button" className="gc-res-quiet-action" onClick={addStrip}>
+                      <Plus /> Add strip
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
-
-      {/* Caption / Notes Footer */}
-      {(hasAnyImage || data.caption) && (
-        <div className="gc-res-foot">
-          <input
-            className="gc-res-caption"
-            aria-label="Figure legend or loading notes"
-            placeholder={editable ? 'Add figure notes (e.g. 12% SDS-PAGE, 20 µg lysate/lane, α-GFP 1:2000)…' : ''}
-            value={data.caption ?? ''}
-            readOnly={!editable}
-            onChange={(e) => update((d) => ({ ...d, caption: e.target.value || undefined }))}
-          />
-          {editable && hasAnyImage && (
-            <button
-              type="button"
-              className="gc-res-add-strip-btn"
-              onClick={() => {
-                const id = newResultId('s');
-                update((d) => ({
-                  ...d,
-                  strips: [...d.strips, { id, src: '', label: 'IB: loading control', ladder: [], bands: [] }],
-                }));
-                void chooseFileForStrip(id);
-              }}
-            >
-              <Plus /> Add strip
-            </button>
-          )}
-        </div>
-      )}
     </NodeViewWrapper>
   );
 }
