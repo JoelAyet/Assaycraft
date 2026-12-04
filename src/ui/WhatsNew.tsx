@@ -187,7 +187,7 @@ function WhatsNewDialog({ onClose }: { onClose: () => void }) {
                 src={resultShowcase}
                 alt="Annotated Western blot /result figure with PageRuler kDa ladder, lane conditions, band callouts, and relative lane densitometry"
                 width={1142}
-                height={603}
+                height={724}
               />
             </figure>
 
