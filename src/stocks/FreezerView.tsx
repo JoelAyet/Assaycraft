@@ -18,6 +18,7 @@ import {
   TEMPERATURES,
   addBox,
   addFreezer,
+  boxesPerDrawerOf,
   capacity,
   filled,
   firstFree,
@@ -26,6 +27,8 @@ import {
   placesOf,
   posName,
   putTube,
+  rackOf,
+  racksOfFreezer,
   removeBox,
   removeFreezer,
   renameSlots,
@@ -42,6 +45,7 @@ import {
 import { changeFreezers, freezerPath, loadFreezers, moveTubeTo, useFreezers, writeLocation } from './freezerActions';
 import { StockPicker } from './StockPicker';
 import { stockIcon } from './StocksPage';
+import { View3DIcon, VirtualFreezer3D, type Stage3D } from './VirtualFreezer3D';
 
 /** The notebook's spaces: one, its own (''). */
 const SPACES = [''];
@@ -201,12 +205,25 @@ function Row({ r, children }: { r: number; children: ReactNode }) {
 function FreezerDialog({ freezer, close, onSave }: { freezer?: Freezer; close: () => void; onSave: (f: Omit<Freezer, 'id'>) => Promise<void> }) {
   const [name, setName] = useState(freezer?.name ?? '');
   const [temp, setTemp] = useState(freezer?.temp ?? '−80 °C');
-  const [shelves, setShelves] = useState(String(freezer?.shelves ?? 5));
+  const [racks, setRacks] = useState(String(racksOfFreezer(freezer)));
+  const [shelves, setShelves] = useState(String(freezer?.shelves ?? 4));
+  const [boxesPerDrawer, setBoxesPerDrawer] = useState(String(boxesPerDrawerOf(freezer)));
   const [busy, setBusy] = useState(false);
+
+  const nRacks = Math.min(12, Math.max(1, Math.round(Number(racks)) || 4));
+  const nShelves = Math.min(20, Math.max(1, Math.round(Number(shelves)) || 4));
+  const nBoxes = Math.min(12, Math.max(1, Math.round(Number(boxesPerDrawer)) || 4));
+
   const save = async () => {
     setBusy(true);
     try {
-      await onSave({ name: name.trim() || `${temp} freezer`, temp: temp.trim(), shelves: Math.min(20, Math.max(1, Number(shelves) || 1)) });
+      await onSave({
+        name: name.trim() || `${temp} freezer`,
+        temp: temp.trim(),
+        racks: nRacks,
+        shelves: nShelves,
+        boxesPerDrawer: nBoxes,
+      });
       close();
     } catch (err) {
       toast(`Could not save the freezer: ${(err as Error).message}`, 'error');
@@ -256,11 +273,32 @@ function FreezerDialog({ freezer, close, onSave }: { freezer?: Freezer; close: (
             ))}
           </datalist>
         </div>
-        <div className="field">
-          <label htmlFor="fz-shelves">Shelves</label>
-          <input id="fz-shelves" className="input" type="number" min={1} max={20} value={shelves} onChange={(e) => setShelves(e.target.value)} />
-          <span className="field-hint">Or racks: numbered from the top.</span>
+        <div className="gc-freezer-dims">
+          <div className="field">
+            <label htmlFor="fz-racks">Racks</label>
+            <input id="fz-racks" className="input" type="number" min={1} max={12} value={racks} onChange={(e) => setRacks(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="fz-shelves">Shelves / drawers</label>
+            <input id="fz-shelves" className="input" type="number" min={1} max={20} value={shelves} onChange={(e) => setShelves(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="fz-boxes">Boxes per drawer</label>
+            <input
+              id="fz-boxes"
+              className="input"
+              type="number"
+              min={1}
+              max={12}
+              value={boxesPerDrawer}
+              onChange={(e) => setBoxesPerDrawer(e.target.value)}
+            />
+          </div>
         </div>
+        <span className="field-hint">
+          {nRacks} {nRacks === 1 ? 'rack' : 'racks'} × {nShelves} {nShelves === 1 ? 'drawer' : 'drawers'} × {nBoxes}{' '}
+          {nBoxes === 1 ? 'box' : 'boxes'} per drawer ({nRacks * nShelves * nBoxes} box slots total).
+        </span>
         <button type="submit" hidden />
       </form>
     </Dialog>
@@ -276,21 +314,34 @@ function BoxDialog({
 }: {
   freezers: Freezers;
   box?: Box;
-  /** A new box: the freezer (and shelf) to start with. */
-  at?: { freezer: string; shelf?: number };
+  /** A new box: the freezer (and shelf / rack / slot) to start with. */
+  at?: { freezer: string; shelf?: number; rack?: number; depth?: number };
   close: () => void;
-  onSave: (b: { name: string; freezer: string; shelf: number; rows: number; cols: number }) => Promise<void>;
+  onSave: (b: { name: string; freezer: string; shelf: number; rack: number; depth?: number; rows: number; cols: number }) => Promise<void>;
 }) {
   const [name, setName] = useState(box?.name ?? `Box ${freezers.boxes.length + 1}`);
   const [freezer, setFreezer] = useState(box?.freezer ?? at?.freezer ?? freezers.freezers[0]?.id ?? '');
   const [shelf, setShelf] = useState(box?.shelf ?? at?.shelf ?? 1);
+  const [rack, setRack] = useState(box ? rackOf(box) : (at?.rack ?? 1));
+  const [depth, setDepth] = useState<number>(box?.depth ?? at?.depth ?? 0);
   const [size, setSize] = useState(0);
   const [busy, setBusy] = useState(false);
-  const shelves = freezers.freezers.find((f) => f.id === freezer)?.shelves ?? 1;
+  const chosenFreezer = freezers.freezers.find((f) => f.id === freezer);
+  const shelves = chosenFreezer?.shelves ?? 1;
+  const maxRacks = Math.max(racksOfFreezer(chosenFreezer), box ? rackOf(box) : 1, at?.rack ?? 1);
+  const maxBoxes = Math.max(boxesPerDrawerOf(chosenFreezer), box?.depth ?? 1, at?.depth ?? 1);
   const save = async () => {
     setBusy(true);
     try {
-      await onSave({ name: name.trim() || 'Box', freezer, shelf: Math.min(shelf, shelves), rows: BOX_SIZES[size].rows, cols: BOX_SIZES[size].cols });
+      await onSave({
+        name: name.trim() || 'Box',
+        freezer,
+        shelf: Math.min(shelf, shelves),
+        rack: Math.min(rack, maxRacks),
+        depth: depth >= 1 ? Math.min(depth, maxBoxes) : undefined,
+        rows: BOX_SIZES[size].rows,
+        cols: BOX_SIZES[size].cols,
+      });
       close();
     } catch (err) {
       toast(`Could not save the box: ${(err as Error).message}`, 'error');
@@ -324,13 +375,23 @@ function BoxDialog({
           <label htmlFor="bx-name">Name</label>
           <input id="bx-name" className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </div>
-        <div className="gc-form-row">
+        <div className="field">
+          <label htmlFor="bx-freezer">Freezer</label>
+          <select id="bx-freezer" className="input" value={freezer} onChange={(e) => setFreezer(e.target.value)}>
+            {freezers.freezers.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="gc-freezer-dims">
           <div className="field">
-            <label htmlFor="bx-freezer">Freezer</label>
-            <select id="bx-freezer" className="input" value={freezer} onChange={(e) => setFreezer(e.target.value)}>
-              {freezers.freezers.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
+            <label htmlFor="bx-rack">Rack</label>
+            <select id="bx-rack" className="input" value={Math.min(rack, maxRacks)} onChange={(e) => setRack(Number(e.target.value))}>
+              {Array.from({ length: maxRacks }, (_, i) => (
+                <option key={i} value={i + 1}>
+                  Rack {i + 1}
                 </option>
               ))}
             </select>
@@ -341,6 +402,17 @@ function BoxDialog({
               {Array.from({ length: shelves }, (_, i) => (
                 <option key={i} value={i + 1}>
                   Shelf {i + 1}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="bx-depth">Drawer slot</label>
+            <select id="bx-depth" className="input" value={depth > maxBoxes ? maxBoxes : depth} onChange={(e) => setDepth(Number(e.target.value))}>
+              <option value={0}>Next free</option>
+              {Array.from({ length: maxBoxes }, (_, i) => (
+                <option key={i} value={i + 1}>
+                  {i === 0 ? '1 · front' : `Slot ${i + 1}`}
                 </option>
               ))}
             </select>
@@ -560,19 +632,58 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
   const readOnly = false;
   const spaces = useSpaces();
   const [pos, setPos] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
   useAllFreezers(true);
 
   const box = freezers?.boxes.find((b) => b.id === boxId) ?? freezers?.boxes[0];
   const freezer = box ? freezers?.freezers.find((f) => f.id === box.freezer) : undefined;
-  useEffect(() => setPos(null), [box?.id]);
-  const show = (b: Box) => navigate({ name: 'stocks', path: freezerPath(space), id: b.id }, { replace: true });
+
+  const [activeFreezerId, setActiveFreezerId] = useState<string | null>(() => box?.freezer ?? freezers?.freezers[0]?.id ?? null);
+  const [openRack, setOpenRack] = useState<number>(() => (box ? rackOf(box) : 1));
+  const [openShelf, setOpenShelf] = useState<number>(() => box?.shelf ?? 1);
+  const [stage, setStage] = useState<Stage3D>(() => (boxId ? 'box' : 'rack'));
+
+  const activeFreezer =
+    freezers?.freezers.find((f) => f.id === activeFreezerId) ?? freezer ?? freezers?.freezers[0];
+
+  useEffect(() => {
+    setPos(null);
+    if (boxId && box) {
+      setActiveFreezerId(box.freezer);
+      setOpenRack(rackOf(box));
+      setOpenShelf(box.shelf);
+      setStage('box');
+    }
+  }, [boxId, box?.id]);
+
+  useEffect(() => {
+    if (!activeFreezer && freezers?.freezers[0]) setActiveFreezerId(freezers.freezers[0].id);
+  }, [activeFreezer, freezers?.freezers]);
+
+  const show = (b: Box) => {
+    setActiveFreezerId(b.freezer);
+    setOpenRack(rackOf(b));
+    setOpenShelf(b.shelf);
+    setStage('box');
+    navigate({ name: 'stocks', path: freezerPath(space), id: b.id }, { replace: true });
+  };
 
   const run = (what: string, p: Promise<unknown>) => p.catch((err: Error) => toast(`Could not ${what}: ${err.message}`, 'error'));
   const newFreezer = () =>
     openDialog((close) => (
-      <FreezerDialog close={close} onSave={async (f) => void (await changeFreezers(space, (x) => addFreezer(x, { id: newFreezerId('f'), ...f })))} />
+      <FreezerDialog
+        close={close}
+        onSave={async (f) => {
+          const id = newFreezerId('f');
+          await changeFreezers(space, (x) => addFreezer(x, { id, ...f }));
+          setActiveFreezerId(id);
+          setOpenRack(1);
+          setOpenShelf(1);
+          setStage('rack');
+        }}
+      />
     ));
-  const newBox = (at?: { freezer: string; shelf?: number }) => {
+  const newBox = (at?: { freezer: string; shelf?: number; rack?: number; depth?: number }) => {
     if (!freezers?.freezers.length) return newFreezer();
     openDialog((close) => (
       <BoxDialog
@@ -582,6 +693,10 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
         onSave={async (b) => {
           const id = newFreezerId('b');
           await changeFreezers(space, (x) => addBox(x, { id, ...b, slots: {} }));
+          setActiveFreezerId(b.freezer);
+          setOpenRack(b.rack);
+          setOpenShelf(b.shelf);
+          setStage('box');
           navigate({ name: 'stocks', path: freezerPath(space), id }, { replace: true });
         }}
       />
@@ -589,7 +704,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
   };
 
   const freezerMenu = (f: Freezer): MenuItemSpec[] => [
-    { label: 'New box here…', icon: <Plus />, onSelect: () => newBox({ freezer: f.id }) },
+    { label: 'New box here…', icon: <Plus />, onSelect: () => newBox({ freezer: f.id, shelf: f.id === activeFreezer?.id ? openShelf : 1, rack: f.id === activeFreezer?.id ? openRack : 1 }) },
     {
       label: 'Edit…',
       icon: <Pencil />,
@@ -632,7 +747,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
         ),
     },
     {
-      label: 'Move to another shelf…',
+      label: 'Move to another shelf or rack…',
       icon: <ArrowRightLeft />,
       onSelect: () =>
         freezers &&
@@ -641,7 +756,14 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
             freezers={freezers}
             box={b}
             close={close}
-            onSave={async (p) => void (await changeFreezers(space, (x) => updateBox(x, b.id, { name: p.name, freezer: p.freezer, shelf: p.shelf })))}
+            onSave={async (p) => {
+              await changeFreezers(space, (x) =>
+                updateBox(x, b.id, { name: p.name, freezer: p.freezer, shelf: p.shelf, rack: p.rack, depth: p.depth }),
+              );
+              setActiveFreezerId(p.freezer);
+              setOpenShelf(p.shelf);
+              setOpenRack(p.rack);
+            }}
           />
         )),
     },
@@ -688,13 +810,26 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
     <div className="gc-freezer-body">
       <ViewBar
         tools={
-          !readOnly && (
-            <NewButton
-              what={freezers?.freezers.length ? 'box' : 'freezer'}
-              onClick={() => newBox(box ? { freezer: box.freezer, shelf: box.shelf } : undefined)}
-              more={[{ label: 'New freezer…', icon: <Snowflake />, onSelect: newFreezer }]}
-            />
-          )
+          <>
+            {viewMode === '2d' && !!freezers?.freezers.length && (
+              <button type="button" className="btn btn-sm" onClick={() => setViewMode('3d')}>
+                <View3DIcon /> 3D freezer
+              </button>
+            )}
+            {!readOnly && (
+              <NewButton
+                what={freezers?.freezers.length ? 'box' : 'freezer'}
+                onClick={() =>
+                  newBox(
+                    activeFreezer
+                      ? { freezer: activeFreezer.id, shelf: openShelf || box?.shelf || 1, rack: openRack || (box ? rackOf(box) : 1) }
+                      : undefined,
+                  )
+                }
+                more={[{ label: 'New freezer…', icon: <Snowflake />, onSelect: newFreezer }]}
+              />
+            )}
+          </>
         }
       >
         {tabs}
@@ -706,8 +841,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
           <Snowflake />
           <h3>No freezers yet</h3>
           <p>
-            Add your −80 °C and −20 °C freezers, then the boxes on their shelves. Each box shows which stock is in each place, and each stock where
-            its tubes are.
+            Add your −80 °C and −20 °C freezers, then slide out a rack, pull out a drawer and open a cryo box in 3D to place your tubes.
           </p>
           {!readOnly && (
             <button className="btn btn-primary" onClick={newFreezer}>
@@ -716,137 +850,233 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
           )}
         </div>
       ) : (
-        <div className="gc-freezer">
-          <nav className="gc-freezer-tree" aria-label="Freezers">
-            {freezers.freezers.map((f) => (
-              <section key={f.id} className="gc-freezer-unit">
-                <header className="gc-freezer-unit-head">
-                  <Snowflake />
-                  <span className="gc-freezer-unit-name">
-                    <strong>{f.name}</strong>
-                    <small>{[f.temp, `${f.shelves} shelves`].filter(Boolean).join(' · ')}</small>
-                  </span>
-                  {!readOnly && (
-                    <MenuButton items={() => freezerMenu(f)} className="icon-btn icon-btn-sm" title={`${f.name} options`}>
-                      <MoreHorizontal />
-                    </MenuButton>
-                  )}
-                </header>
-                <ol className="gc-freezer-shelves">
-                  {Array.from({ length: f.shelves }, (_, i) => i + 1).map((n) => {
-                    const boxes = freezers.boxes.filter((b) => b.freezer === f.id && b.shelf === n);
-                    return (
-                      <li key={n} className={boxes.length ? undefined : 'is-empty'}>
-                        <span className="gc-freezer-shelf">Shelf {n}</span>
-                        {boxes.length === 0 && <span className="gc-freezer-none">No boxes</span>}
-                        {boxes.map((b) => (
-                          <button
-                            key={b.id}
-                            className={`gc-freezer-box ${b.id === box?.id ? 'active' : ''}`}
-                            aria-current={b.id === box?.id ? 'true' : undefined}
-                            onClick={() => show(b)}
-                          >
-                            <BoxIcon />
-                            <span className="gc-freezer-box-name">{b.name}</span>
-                            <span className="gc-freezer-count">
-                              {filled(b)}/{capacity(b)}
-                            </span>
-                          </button>
-                        ))}
-                      </li>
-                    );
-                  })}
-                </ol>
-              </section>
-            ))}
-          </nav>
-          {!box ? (
-            <div className="empty-state gc-box-empty">
-              <BoxIcon />
-              <h3>No boxes yet</h3>
-              <p>Add a box to a shelf, then put stocks in its places.</p>
-              {!readOnly && (
-                <button className="btn btn-primary" onClick={() => newBox()}>
-                  <Plus /> New box
-                </button>
-              )}
-            </div>
-          ) : (
-            <section className="gc-box" aria-label={box.name}>
-              <header className="gc-box-head">
-                <div>
-                  <h2>{box.name}</h2>
-                  <span className="muted">
-                    {freezer?.name} › Shelf {box.shelf} · {filled(box)} of {capacity(box)} places taken
-                  </span>
-                </div>
+        <div className="gc-freezer-wrap">
+          {viewMode === '3d' && activeFreezer && (
+            <VirtualFreezer3D
+              freezers={freezers.freezers}
+              activeFreezer={activeFreezer}
+              boxes={freezers.boxes}
+              activeBox={box}
+              docs={docs}
+              stage={stage}
+              openRack={openRack}
+              openShelf={openShelf}
+              selectedPos={pos}
+              readOnly={readOnly}
+              onSelectFreezer={(fid) => {
+                setActiveFreezerId(fid);
+                const first = freezers.boxes.find((b) => b.freezer === fid);
+                setOpenRack(first ? rackOf(first) : 1);
+                setOpenShelf(first ? first.shelf : 1);
+                setStage('rack');
+              }}
+              onChangeStage={(next) => {
+                if (next.rack !== undefined) setOpenRack(next.rack);
+                if (next.shelf !== undefined) setOpenShelf(next.shelf);
+                if (next.box) {
+                  show(next.box);
+                } else {
+                  setStage(next.stage);
+                }
+              }}
+              onSelectPos={setPos}
+              onRequestPutTube={putHere}
+              onRequestNewBox={(at) => newBox(at)}
+              onToggle2D={() => setViewMode('2d')}
+            />
+          )}
+
+          <div className="gc-freezer">
+            <nav className="gc-freezer-tree" aria-label="Freezers">
+              {freezers.freezers.map((f) => {
+                const isCurrentFreezer = f.id === activeFreezer?.id;
+                const unitBoxes = freezers.boxes.filter((b) => b.freezer === f.id);
+                return (
+                  <section key={f.id} className={`gc-freezer-unit ${isCurrentFreezer ? 'is-active' : ''}`}>
+                    <header className="gc-freezer-unit-head">
+                      <button
+                        type="button"
+                        className="gc-freezer-unit-pick"
+                        aria-expanded={isCurrentFreezer}
+                        onClick={() => {
+                          setActiveFreezerId(f.id);
+                          const first = unitBoxes[0];
+                          setOpenRack(first ? rackOf(first) : 1);
+                          setOpenShelf(first ? first.shelf : 1);
+                          setStage('rack');
+                        }}
+                      >
+                        <Snowflake />
+                        <span className="gc-freezer-unit-name">
+                          <strong>{f.name}</strong>
+                          <small>
+                            {[f.temp, `${racksOfFreezer(f)}×${f.shelves}×${boxesPerDrawerOf(f)}`].filter(Boolean).join(' · ')}
+                          </small>
+                        </span>
+                      </button>
+                      {!readOnly && (
+                        <MenuButton items={() => freezerMenu(f)} className="icon-btn icon-btn-sm" title={`${f.name} options`}>
+                          <MoreHorizontal />
+                        </MenuButton>
+                      )}
+                    </header>
+                    <ol className="gc-freezer-shelves">
+                      {Array.from({ length: f.shelves }, (_, i) => i + 1).map((n) => {
+                        const on = unitBoxes.filter((b) => b.shelf === n);
+                        return (
+                          <li key={n} className="gc-freezer-shelf">
+                            <button
+                              type="button"
+                              className={`gc-freezer-shelf-label ${isCurrentFreezer && openShelf === n && stage === 'drawer' ? 'is-open' : ''}`}
+                              onClick={() => {
+                                setActiveFreezerId(f.id);
+                                setOpenShelf(n);
+                                if (on[0]) setOpenRack(rackOf(on[0]));
+                                setStage('drawer');
+                              }}
+                            >
+                              Drawer {n} <small>Shelf {n}</small>
+                            </button>
+                            <div className="gc-freezer-shelf-boxes">
+                              {on.length === 0 ? (
+                                !readOnly && (
+                                  <button type="button" className="gc-freezer-add-box" onClick={() => newBox({ freezer: f.id, shelf: n, rack: openRack })}>
+                                    + New cryo box
+                                  </button>
+                                )
+                              ) : (
+                                on.map((b) => (
+                                  <button
+                                    key={b.id}
+                                    type="button"
+                                    className={`gc-freezer-box ${b.id === box?.id ? 'active' : ''}`}
+                                    aria-current={b.id === box?.id ? 'true' : undefined}
+                                    onClick={() => show(b)}
+                                  >
+                                    <BoxIcon />
+                                    <span className="gc-freezer-box-name">{b.name}</span>
+                                    <span className="gc-freezer-count">
+                                      R{rackOf(b)} · {filled(b)}/{capacity(b)}
+                                    </span>
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </section>
+                );
+              })}
+            </nav>
+
+            {!box ? (
+              <div className="empty-state gc-box-empty">
+                <BoxIcon />
+                <h3>No boxes yet</h3>
+                <p>Slide out a rack, pull out a drawer and add a cryo box to start placing tubes.</p>
                 {!readOnly && (
-                  <MenuButton items={() => boxMenu(box)} className="icon-btn" title={`${box.name} options`}>
-                    <MoreHorizontal />
-                  </MenuButton>
-                )}
-              </header>
-              <BoxGrid box={box} selected={pos} onSelect={setPos} label={`Places in ${box.name}`} />
-              <div className="gc-box-place" aria-live="polite">
-                {!pos ? (
-                  <p className="muted">Pick a place to see what is in it, or to put a stock there.</p>
-                ) : !tube ? (
-                  <>
-                    <span className="gc-box-place-pos">{pos}</span>
-                    <span className="gc-box-place-what muted">Free</span>
-                    {!readOnly && (
-                      <button className="btn btn-sm btn-primary" onClick={() => putHere(box, pos)}>
-                        <TestTube /> Put a stock here…
-                      </button>
-                    )}
-                  </>
-                ) : tube.private ? (
-                  <>
-                    <span className="gc-box-place-pos">{pos}</span>
-                    <span className="gc-box-place-what">
-                      <Lock /> {tube.slot.owner}’s own stock: only they see what it is.
-                    </span>
-                    {/* The box is the lab's: anyone in it can rearrange it, without seeing what the tube is. */}
-                    {!readOnly && (
-                      <>
-                        <button className="btn btn-sm" onClick={() => moveFrom(box, pos, tube)}>
-                          <ArrowRightLeft /> Move…
-                        </button>
-                        <button className="btn btn-sm" onClick={() => takeOutTheirs(box, pos, tube)}>
-                          Take out
-                        </button>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <span className="gc-box-place-pos">{pos}</span>
-                    <span className="gc-box-place-what">
-                      {tube.collection && stockIcon(tube.collection.extra.stock)}
-                      <span className="id-chip">{tube.slot.id}</span>
-                      <span className="gc-box-place-name">{tube.name || (tube.collection ? '' : 'No longer in Stocks')}</span>
-                      {tube.collection && <small className="muted">{tube.collection.title}</small>}
-                    </span>
-                    {tube.collection && (
-                      <button className="btn btn-sm" onClick={() => navigate({ name: 'stocks', path: tube.collection!.path, id: tube.slot.id })}>
-                        Open stock
-                      </button>
-                    )}
-                    {!readOnly && (
-                      <>
-                        <button className="btn btn-sm" onClick={() => moveFrom(box, pos, tube)}>
-                          <ArrowRightLeft /> Move…
-                        </button>
-                        <button className="btn btn-sm" onClick={() => void run('take it out', takeOut(space, box, pos, tube.slot))}>
-                          Take out
-                        </button>
-                      </>
-                    )}
-                  </>
+                  <button
+                    className="btn btn-primary"
+                    onClick={() =>
+                      newBox(
+                        activeFreezer
+                          ? { freezer: activeFreezer.id, shelf: openShelf || 1, rack: openRack || 1 }
+                          : undefined,
+                      )
+                    }
+                  >
+                    <Plus /> New box
+                  </button>
                 )}
               </div>
-            </section>
-          )}
+            ) : (
+              <section className="gc-box" aria-label={box.name}>
+                <header className="gc-box-head">
+                  <div>
+                    <h2>{box.name}</h2>
+                    <span className="muted">
+                      {freezer?.name} › Rack {rackOf(box)} › Drawer {box.shelf} · {filled(box)} of {capacity(box)} places taken
+                    </span>
+                  </div>
+                  <div className="gc-box-head-actions">
+                    {viewMode === '3d' && stage !== 'box' && (
+                      <button type="button" className="btn btn-sm" onClick={() => show(box)}>
+                        <View3DIcon /> Open in 3D
+                      </button>
+                    )}
+                    {!readOnly && (
+                      <MenuButton items={() => boxMenu(box)} className="icon-btn" title={`${box.name} options`}>
+                        <MoreHorizontal />
+                      </MenuButton>
+                    )}
+                  </div>
+                </header>
+
+                <div className="gc-box-place is-top" aria-live="polite">
+                  {!pos ? (
+                    <p className="muted">Pick a well in the 3D cryo box above or the 2D map below to inspect or place a tube.</p>
+                  ) : !tube ? (
+                    <>
+                      <span className="gc-box-place-pos">{pos}</span>
+                      <span className="gc-box-place-what muted">Free</span>
+                      {!readOnly && (
+                        <button className="btn btn-sm btn-primary" onClick={() => putHere(box, pos)}>
+                          <TestTube /> Put a stock here…
+                        </button>
+                      )}
+                    </>
+                  ) : tube.private ? (
+                    <>
+                      <span className="gc-box-place-pos">{pos}</span>
+                      <span className="gc-box-place-what">
+                        <Lock /> {tube.slot.owner}’s own stock: only they see what it is.
+                      </span>
+                      {/* The box is the lab's: anyone in it can rearrange it, without seeing what the tube is. */}
+                      {!readOnly && (
+                        <>
+                          <button className="btn btn-sm" onClick={() => moveFrom(box, pos, tube)}>
+                            <ArrowRightLeft /> Move…
+                          </button>
+                          <button className="btn btn-sm" onClick={() => takeOutTheirs(box, pos, tube)}>
+                            Take out
+                          </button>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <span className="gc-box-place-pos">{pos}</span>
+                      <span className="gc-box-place-what">
+                        {tube.collection && stockIcon(tube.collection.extra.stock)}
+                        <span className="id-chip">{tube.slot.id}</span>
+                        <span className="gc-box-place-name">{tube.name || (tube.collection ? '' : 'No longer in Stocks')}</span>
+                        {tube.collection && <small className="muted">{tube.collection.title}</small>}
+                      </span>
+                      {tube.collection && (
+                        <button className="btn btn-sm" onClick={() => navigate({ name: 'stocks', path: tube.collection!.path, id: tube.slot.id })}>
+                          Open stock
+                        </button>
+                      )}
+                      {!readOnly && (
+                        <>
+                          <button className="btn btn-sm" onClick={() => moveFrom(box, pos, tube)}>
+                            <ArrowRightLeft /> Move…
+                          </button>
+                          <button className="btn btn-sm" onClick={() => void run('take it out', takeOut(space, box, pos, tube.slot))}>
+                            Take out
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                <BoxGrid box={box} selected={pos} onSelect={setPos} label={`Places in ${box.name}`} />
+              </section>
+            )}
+          </div>
         </div>
       )}
     </div>

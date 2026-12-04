@@ -3,6 +3,7 @@ import { stockItems, type StockItem } from '../stocks/model';
 import type { DocKind, FlowStepRef } from './model';
 import { flowStepRefs } from '../flow/model';
 import { plateFromTable, plateRefs } from '../plate/model';
+import { resultFromTable, resultRefs } from '../result/model';
 import { REMINDER_RE, remindersIn, type Reminder } from '../reminders/model';
 
 /** Marks where a heading starts in plain text (U+2063, invisible): see snippetAround. */
@@ -29,6 +30,7 @@ function separateBlocks(markdown: string): string {
 }
 
 const PLATE_BLOCK_RE = /<!--\s*gc:plate\s+(\{[\s\S]*?\})\s*-->[ \t]*\n((?:[ \t]*\|.*(?:\n|$))*)/g;
+const RESULT_BLOCK_RE = /<!--\s*gc:result\s+(\{[\s\S]*?\})\s*-->[ \t]*\n(?:[ \t]*!\[[^\n]*\n)*(?:[ \t]*\n)?((?:[ \t]*\|.*(?:\n|$))*)/g;
 
 /** A plate in a preview: "ELISA 1, 96-well plate: Blank, WT, KO." (its samples, not every well of the table). */
 function summarizePlates(markdown: string): string {
@@ -54,9 +56,45 @@ function summarizePlates(markdown: string): string {
   });
 }
 
+/** A gel or blot figure in a preview: "α-GFP blot, Western blot: WT, KO — GFP-Cas9 (160 kDa)." */
+function summarizeResults(markdown: string): string {
+  return markdown.replace(RESULT_BLOCK_RE, (_, json: string, table: string) => {
+    let meta: Record<string, unknown> | null = null;
+    try {
+      meta = JSON.parse(json) as Record<string, unknown>;
+    } catch {
+      /* the table alone */
+    }
+    const rows = table
+      .split('\n')
+      .filter((l) => l.trim() && !/^\s*\|?\s*:?-{3,}/.test(l))
+      .map((l) =>
+        l
+          .trim()
+          .replace(/^\||\|$/g, '')
+          .split(/(?<!\\)\|/),
+      );
+    const d = resultFromTable(rows, meta);
+    const kindLabel = d.kind === 'gel' ? 'Gel' : 'Western blot';
+    const what = d.title.trim() ? `${d.title.trim()}, ${kindLabel}` : kindLabel;
+    const rawSamples = d.lanes.filter((l) => !l.isLadder && l.name.trim()).map((l) => l.name.trim());
+    const untouched =
+      !d.title.trim() &&
+      !d.caption &&
+      !d.strips.some((s) => s.src || s.bands.length) &&
+      rawSamples.every((n) => /^Sample \d+$/.test(n));
+    const samples = untouched ? [] : rawSamples;
+    const bands = d.strips
+      .flatMap((s) => s.bands.map((b) => [b.label.trim(), b.mw ? `(${b.mw})` : ''].filter(Boolean).join(' ')))
+      .filter(Boolean);
+    const details = [samples.length ? samples.join(', ') : '', bands.length ? bands.join(', ') : ''].filter(Boolean).join(' — ');
+    return `${what}${details ? `: ${details}` : ''}${d.caption ? ` (${d.caption})` : ''}.\n\n`;
+  });
+}
+
 /** Rough Markdown → plain text, for search and previews. */
 export function toPlainText(markdown: string, limit = 20000): string {
-  return separateBlocks(summarizePlates(markdown))
+  return separateBlocks(summarizeResults(summarizePlates(markdown)))
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(REMINDER_RE, (_, d: string, t?: string) => ` ${d}${t ? ` ${t}` : ''} `)
     .replace(/```[\s\S]*?```/g, (m) => m.replace(/```\w*/g, ' '))
@@ -87,7 +125,7 @@ export function previewParts(markdown: string, limit = 400): string[] {
   const parts: string[] = [];
   let size = 0;
   let fence = false;
-  for (const raw of summarizePlates(markdown).split('\n')) {
+  for (const raw of summarizeResults(summarizePlates(markdown)).split('\n')) {
     const line = raw.trim();
     if (/^(```|~~~)/.test(line)) {
       fence = !fence;
@@ -229,8 +267,8 @@ export function bodyFacts(
     preview: previewParts(body),
     includes,
     tasks: total ? { done, total } : undefined,
-    // Links in the text, and the stocks and entries plate layouts are linked to.
-    refs: [...new Set([...linkedIds(body), ...plateRefs(body)])],
+    // Links in the text, and the stocks and entries plate layouts and result figures are linked to.
+    refs: [...new Set([...linkedIds(body), ...plateRefs(body), ...resultRefs(body)])],
     flow: flowStepRefs(body),
     reminders: (kind === undefined || kind === 'entry' || kind === 'note' || kind === 'card') && body.includes('(@') ? remindersIn(body) : undefined,
     ...(kind === 'stocks' ? { stockItems: stockItems(body) } : {}),

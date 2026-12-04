@@ -281,6 +281,7 @@ const INSERT_MENU = [
   'table',
   'buffer',
   'plate',
+  'result',
   'flow',
   'stock',
   'protocol',

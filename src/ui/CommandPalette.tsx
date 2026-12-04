@@ -19,6 +19,7 @@ import {
   FileUp,
   TestTubes,
   Compass,
+  Sparkles,
   Trash2,
   Smartphone,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ import { syncSupported } from '../sync/manager';
 import { BUILTIN_EXPERIMENTS_BOARD, navigate, setState, useNotebook } from '../notebook/store';
 import { boardCards, cardNoun, type DocMeta } from '../notebook/model';
 import { startTour } from './Tour';
+import { openWhatsNew } from './WhatsNew';
 import { createCard, createNote } from '../notebook/actions';
 import { openNewEntryDialog } from './NewEntryDialog';
 import { openNewProtocolDialog, pickAndImportPdfs } from './protocols';
@@ -122,6 +124,7 @@ function Palette({ close }: { close: () => void }) {
       })),
       { key: 'a:home', icon: <Home />, title: 'Go to Home', run: () => navigate({ name: 'home' }) },
       { key: 'a:tour', icon: <Compass />, title: 'Take the tour', sub: 'Where things are, in a minute', run: startTour },
+      { key: 'a:whatsnew', icon: <Sparkles />, title: 'What’s new', sub: '3D Virtual Freezers & /result Gel / Blot figures', run: openWhatsNew },
       { key: 'a:cal', icon: <CalendarDays />, title: 'Go to Calendar', run: () => navigate({ name: 'calendar' }) },
       {
         key: 'a:exp',

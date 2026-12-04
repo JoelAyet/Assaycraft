@@ -705,116 +705,431 @@
   color: var(--text-3);
 }
 
-/* ───────────── Freezers ───────────── */
+/* ───────────── Freezers (WebGL2 3D Virtual Freezer & 2D Map) ───────────── */
 
+.gc-freezer-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* Interactive 3D Virtual Freezer Stage (matches reference studio aesthetic) */
+.gc-vf3d {
+  position: relative;
+  width: 100%;
+  height: clamp(430px, 58vh, 590px);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background-color: #f4eee4;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  user-select: none;
+}
+:root[data-theme='dark'] .gc-vf3d {
+  background-color: #20252e;
+}
+.gc-vf3d-gl,
+.gc-vf3d-hud {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.gc-vf3d-gl {
+  cursor: grab;
+  touch-action: pan-y;
+}
+.gc-vf3d-gl:active {
+  cursor: grabbing;
+}
+.gc-vf3d.is-hovering .gc-vf3d-gl {
+  cursor: pointer;
+}
+.gc-vf3d-hud {
+  pointer-events: none;
+}
+
+/* Floating top-left & top-right white studio pills ("2D map | < Close rack | Rack only" & "? ↻") */
+.gc-vf3d-pillbar {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background-color: var(--panel);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  max-width: calc(100% - 104px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.gc-vf3d-pillbar.is-right {
+  left: auto;
+  right: 14px;
+  max-width: none;
+  gap: 2px;
+}
+.gc-vf3d-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background-color: var(--border-strong);
+}
+.gc-vf3d-pillbtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 9px;
+  background-color: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 560;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gc-vf3d-pillbtn:hover {
+  background-color: var(--bg-subtle);
+}
+.gc-vf3d-pillbtn.is-active {
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+}
+.gc-vf3d-pillbtn svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--text-2);
+}
+.gc-vf3d-pillbtn.is-active svg {
+  color: var(--accent-text);
+}
+.gc-vf3d-iconbtn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 9px;
+  background-color: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+.gc-vf3d-iconbtn:hover {
+  background-color: var(--bg-subtle);
+}
+.gc-vf3d-iconbtn.is-active {
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+}
+.gc-vf3d-iconbtn svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Multi-freezer selector pill when notebook has multiple freezers */
+.gc-vf3d-freezers {
+  position: absolute;
+  top: 60px;
+  left: 14px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background-color: var(--panel);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+  max-width: calc(100% - 28px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.gc-vf3d-fztab {
+  flex: none;
+  min-height: 28px;
+  padding: 2px 10px;
+  border: none;
+  border-radius: 7px;
+  background-color: var(--panel);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gc-vf3d-fztab.is-active {
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* Help popover & bottom caption */
+.gc-vf3d-help {
+  position: absolute;
+  top: 60px;
+  right: 14px;
+  z-index: 4;
+  width: min(330px, calc(100% - 28px));
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background-color: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-shadow: var(--shadow);
+}
+.gc-vf3d-help span {
+  color: var(--text-2);
+}
+.gc-vf3d-caption {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  max-width: calc(100% - 28px);
+  padding: 5px 13px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background-color: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gc-vf3d-caption > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gc-vf3d-inline-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background-color: var(--bg-subtle);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.gc-vf3d-inline-add:hover {
+  background-color: var(--bg-muted);
+}
+.gc-vf3d-inline-add svg {
+  width: 12px;
+  height: 12px;
+}
+.gc-vf3d-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: var(--bg-subtle);
+  color: var(--text-2);
+  text-align: center;
+}
+
+/* 2D Freezer Tree & Synchronized Box Map */
 .gc-freezer {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 300px minmax(0, 1fr);
   gap: 20px;
   align-items: start;
+}
+@media (max-width: 900px) {
+  .gc-freezer {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .gc-freezer-tree {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 .gc-freezer-unit {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--panel);
-  padding: 6px 8px 10px;
+  background-color: var(--panel);
+  padding: 8px 10px 10px;
+}
+.gc-freezer-unit.is-active {
+  border-color: var(--border-strong);
 }
 .gc-freezer-unit-head {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 6px 4px 8px;
+  gap: 6px;
+  padding: 2px 2px 6px;
 }
-.gc-freezer-unit-head > svg {
+.gc-freezer-unit-pick {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.gc-freezer-unit-pick:hover {
+  background-color: var(--bg-hover);
+}
+.gc-freezer-unit-pick > svg {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   color: var(--accent-text);
 }
 .gc-freezer-unit-name {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: 7px;
+  overflow: hidden;
 }
 .gc-freezer-unit-name strong {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .gc-freezer-unit-name small {
+  flex: none;
   font-size: 12px;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .gc-freezer-shelves {
   list-style: none;
   margin: 0;
   padding: 0;
-}
-.gc-freezer-shelves li {
-  padding: 4px 0;
-  border-top: 1px solid var(--border);
-}
-/* A shelf with nothing on it takes one short line. */
-.gc-freezer-shelves li.is-empty {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 2px 0;
-}
-.gc-freezer-shelves li.is-empty .gc-freezer-shelf,
-.gc-freezer-shelves li.is-empty .gc-freezer-none {
-  padding: 4px 6px;
+  flex-direction: column;
+  gap: 6px;
 }
 .gc-freezer-shelf {
-  display: block;
-  padding: 4px 6px 2px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.gc-freezer-shelf-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 6px;
+  margin-bottom: 4px;
+  border: none;
+  border-radius: 6px;
+  background-color: var(--panel);
+  color: var(--text-2);
+  font: inherit;
   font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 650;
+  cursor: pointer;
+}
+.gc-freezer-shelf-label:hover {
+  background-color: var(--bg-subtle);
+  color: var(--text);
+}
+.gc-freezer-shelf-label.is-open {
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+}
+.gc-freezer-shelf-label small {
+  font-size: 11px;
+  font-weight: 500;
   color: var(--text-3);
 }
-.gc-freezer-none {
-  display: block;
-  padding: 2px 6px 4px;
-  font-size: 12.5px;
-  color: var(--text-3);
+.gc-freezer-shelf-label.is-open small {
+  color: var(--accent-text);
+}
+.gc-freezer-shelf-boxes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gc-freezer-add-box {
+  align-self: flex-start;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--panel);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.gc-freezer-add-box:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 .gc-freezer-box {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 34px;
-  padding: 4px 8px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background-color: var(--panel);
   color: var(--text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
 .gc-freezer-box:hover {
-  background: var(--bg-hover);
+  background-color: var(--bg-subtle);
 }
 .gc-freezer-box.active {
-  background: var(--accent-soft);
+  background-color: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
   color: var(--accent-text);
 }
 .gc-freezer-box svg {
   flex: none;
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   color: var(--text-3);
 }
 .gc-freezer-box.active svg {
@@ -823,13 +1138,15 @@
 .gc-freezer-box-name {
   flex: 1;
   min-width: 0;
+  display: block;
+  font-weight: 550;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .gc-freezer-count {
   flex: none;
-  font-size: 12px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text-3);
 }
@@ -841,15 +1158,21 @@
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--panel);
-  padding: 16px 18px 14px;
+  background-color: var(--panel);
+  padding: 16px 18px;
 }
 .gc-box-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+}
+.gc-box-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
 }
 .gc-box-head h2 {
   margin: 0 0 2px;
@@ -961,6 +1284,10 @@
   background: var(--bg-subtle);
   font-size: 13.5px;
 }
+.gc-box-place.is-top {
+  margin-top: 0;
+  margin-bottom: 14px;
+}
 .gc-box-place p {
   margin: 0;
 }
@@ -1001,4 +1328,15 @@
 /* In a dialog, up to 42 px a place, so the box, its picker and the buttons fit a laptop's height. */
 .gc-place .gc-box-grid {
   width: min(100%, calc(26px + var(--cols) * 42px));
+}
+
+.gc-freezer-dims {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 560px) {
+  .gc-freezer-dims {
+    grid-template-columns: 1fr;
+  }
 }

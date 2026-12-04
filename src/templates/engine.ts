@@ -40,6 +40,7 @@ function textsOf(node: JSONContent): string[] {
     if (n.type === 'flow') for (const s of flowSteps(n)) if (s.title) out.push(s.title);
     if (n.type === 'buffer') out.push(...bufferTexts(n));
     if (n.type === 'plate') out.push(...plateTexts(n));
+    if (n.type === 'result') out.push(...resultTexts(n));
   });
   return out;
 }
@@ -58,6 +59,25 @@ const plateOf = (n: JSONContent) => n.attrs?.data as PlateFields | null;
 const plateTexts = (n: JSONContent) => {
   const d = plateOf(n);
   return d ? [d.name, ...d.samples.map((s) => s.name)].filter(Boolean) : [];
+};
+
+type ResultFields = {
+  title: string;
+  caption?: string;
+  lanes: { name: string }[];
+  strips: { label: string; bands: { label: string }[] }[];
+};
+const resultOf = (n: JSONContent) => n.attrs?.data as ResultFields | null;
+const resultTexts = (n: JSONContent) => {
+  const d = resultOf(n);
+  return d
+    ? [
+        d.title,
+        d.caption ?? '',
+        ...d.lanes.map((l) => l.name),
+        ...d.strips.flatMap((s) => [s.label, ...s.bands.map((b) => b.label)]),
+      ].filter(Boolean)
+    : [];
 };
 
 const flowSteps = (n: JSONContent) => (n.attrs?.data as { steps?: { title: string }[] } | null)?.steps ?? [];
@@ -143,6 +163,21 @@ export function fillVariables(json: JSONContent, values: Record<string, string>)
         wells: Object.fromEntries(Object.entries(plate.wells).map(([w, x]) => [w, f(x)])),
       };
     }
+    const result = n.type === 'result' ? resultOf(n) : null;
+    if (result) {
+      const f = (s: string) => fillText(s ?? '', values);
+      n.attrs!.data = {
+        ...result,
+        title: f(result.title),
+        ...(result.caption ? { caption: f(result.caption) } : {}),
+        lanes: result.lanes.map((l) => ({ ...l, name: f(l.name) })),
+        strips: result.strips.map((s) => ({
+          ...s,
+          label: f(s.label),
+          bands: s.bands.map((b) => ({ ...b, label: f(b.label) })),
+        })),
+      };
+    }
   });
   // Text nodes that became empty are not allowed in ProseMirror documents.
   const prune = (n: JSONContent) => {
@@ -171,6 +206,15 @@ export function markAssets(json: JSONContent, folder: string): JSONContent {
     if ((n.type === 'image' || n.type === 'attachment') && n.attrs) {
       const src = String(n.attrs.src ?? '');
       if (src && !src.startsWith(ASSET_PREFIX) && isRelativeFileLink(src)) n.attrs.src = ASSET_PREFIX + join(folder, src);
+    }
+    if (n.type === 'result' && n.attrs?.data && typeof n.attrs.data === 'object') {
+      const data = n.attrs.data as { strips?: { src?: string }[] };
+      if (Array.isArray(data.strips)) {
+        for (const s of data.strips) {
+          const src = String(s?.src ?? '');
+          if (src && !src.startsWith(ASSET_PREFIX) && isRelativeFileLink(src)) s.src = ASSET_PREFIX + join(folder, src);
+        }
+      }
     }
     for (const l of fileLinks(n)) {
       if (l.href && !l.href.startsWith(ASSET_PREFIX) && isRelativeFileLink(l.href)) {
@@ -201,15 +245,8 @@ export function relocateAssets(
   const out = clone(json);
   const copies: AssetCopy[] = [];
   const byFrom = new Map<string, string>();
-  walk(out, (n) => {
-    for (const l of fileLinks(n)) {
-      if (!l.href.startsWith(ASSET_PREFIX)) continue;
-      const [path, fragment] = splitFragment(l.href.slice(ASSET_PREFIX.length));
-      l.attrs.href = (relative(targetFolder, path) || basename(path)) + fragment;
-    }
-    if ((n.type !== 'image' && n.type !== 'attachment') || !n.attrs) return;
-    const src = String(n.attrs.src ?? '');
-    if (!src.startsWith(ASSET_PREFIX)) return;
+  const relocateMarkedSrc = (src: string): string | null => {
+    if (!src.startsWith(ASSET_PREFIX)) return null;
     const from = src.slice(ASSET_PREFIX.length);
     let rel = byFrom.get(from);
     if (!rel) {
@@ -223,7 +260,27 @@ export function relocateAssets(
       byFrom.set(from, rel);
       copies.push({ from, to: join(targetFolder, rel) });
     }
-    n.attrs.src = rel;
+    return rel;
+  };
+  walk(out, (n) => {
+    for (const l of fileLinks(n)) {
+      if (!l.href.startsWith(ASSET_PREFIX)) continue;
+      const [path, fragment] = splitFragment(l.href.slice(ASSET_PREFIX.length));
+      l.attrs.href = (relative(targetFolder, path) || basename(path)) + fragment;
+    }
+    if (n.type === 'result' && n.attrs?.data && typeof n.attrs.data === 'object') {
+      const data = n.attrs.data as { strips?: { src?: string }[] };
+      if (Array.isArray(data.strips)) {
+        for (const s of data.strips) {
+          const rel = relocateMarkedSrc(String(s?.src ?? ''));
+          if (rel) s.src = rel;
+        }
+      }
+      return;
+    }
+    if ((n.type !== 'image' && n.type !== 'attachment') || !n.attrs) return;
+    const rel = relocateMarkedSrc(String(n.attrs.src ?? ''));
+    if (rel) n.attrs.src = rel;
   });
   return { json: out, copies };
 }

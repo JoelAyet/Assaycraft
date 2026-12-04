@@ -36,6 +36,19 @@ function withSrc(n: PMNode, src: string): PMNode {
   return n.type.create({ ...n.attrs, src }, n.content, n.marks);
 }
 
+function mapResultStrips(n: PMNode, fn: (src: string) => string | null): PMNode {
+  const data = n.attrs.data as { strips?: { src?: string }[] } | undefined;
+  if (!data || !Array.isArray(data.strips)) return n;
+  let changed = false;
+  const strips = data.strips.map((s) => {
+    const next = fn(String(s?.src ?? ''));
+    if (next === null || next === s?.src) return s;
+    changed = true;
+    return { ...s, src: next };
+  });
+  return changed ? n.type.create({ ...n.attrs, data: { ...data, strips } }, n.content, n.marks) : n;
+}
+
 /** Change the links of a text node: a new href, null to leave it, false to take the link away. */
 function withHrefs(n: PMNode, href: (h: string) => string | null | false): PMNode {
   if (!n.isText || !n.marks.some((m) => m.type.name === 'link')) return n;
@@ -66,6 +79,11 @@ export function markCopiedFiles(slice: Slice, ctx: Pick<Ctx, 'vault' | 'folder'>
     if (isFileNode(n)) {
       const src = String(n.attrs.src ?? '');
       return src && !src.startsWith(VAULT_PREFIX) && isRelativeFileLink(src) ? withSrc(n, mark(ctx.vault, join(ctx.folder, src))) : n;
+    }
+    if (n.type.name === 'result') {
+      return mapResultStrips(n, (src) =>
+        src && !src.startsWith(VAULT_PREFIX) && isRelativeFileLink(src) ? mark(ctx.vault, join(ctx.folder, src)) : null,
+      );
     }
     return withHrefs(n, (h) => {
       if (!h || h.startsWith(VAULT_PREFIX) || !isRelativeFileLink(h)) return null;
@@ -114,6 +132,17 @@ export function resolvePastedFiles(slice: Slice, ctx: Ctx): PastedFiles {
       copies.set(src, { notebook: notebook ?? ctx.vault.id, path, shown });
       return withSrc(n, shown);
     }
+    if (n.type.name === 'result') {
+      return mapResultStrips(n, (src) => {
+        if (!src.startsWith(VAULT_PREFIX)) return null;
+        const { notebook, path } = unmark(src);
+        const here = notebook == null || notebook === ctx.vault.id;
+        if (here && isInside(path, own)) return relative(ctx.folder, path) || basename(path);
+        const shown = here ? relative(ctx.folder, path) || basename(path) : src;
+        copies.set(src, { notebook: notebook ?? ctx.vault.id, path, shown });
+        return shown;
+      });
+    }
     return withHrefs(n, (h) => {
       if (!h.startsWith(VAULT_PREFIX)) return null;
       const { notebook, path: marked } = unmark(h);
@@ -154,6 +183,19 @@ export async function adoptPastedFiles(view: EditorView, ctx: DocContextValue, c
   if (!moved.size || view.isDestroyed) return lost;
   const tr = view.state.tr;
   view.state.doc.descendants((node, pos) => {
+    if (node.type.name === 'result') {
+      const data = node.attrs.data as { strips?: { src?: string }[] } | undefined;
+      if (!data || !Array.isArray(data.strips)) return;
+      let changed = false;
+      const strips = data.strips.map((s) => {
+        const to = moved.get(String(s?.src ?? ''));
+        if (!to) return s;
+        changed = true;
+        return { ...s, src: to };
+      });
+      if (changed) tr.setNodeMarkup(pos, undefined, { ...node.attrs, data: { ...data, strips } });
+      return;
+    }
     if (!isFileNode(node)) return;
     const to = moved.get(String(node.attrs.src ?? ''));
     if (to) tr.setNodeMarkup(pos, undefined, { ...node.attrs, src: to });

@@ -1215,8 +1215,9 @@ mark[data-color='gray'] {
   max-width: 100%;
 }
 /*
- * Pictures one after another sit side by side: two to a row, three when there are three or more
- * (two on a phone). Each keeps its own size (S, M, L) within its place.
+ * Pictures one after another sit side by side: two to a row by default, three when there are three
+ * or more (two on a phone). When given an explicit size (S, M, L), the picture's outer slot takes
+ * that width itself so adjacent pictures sit right beside it and shift as the left picture changes size.
  */
 .gc-prose > .node-image:has(+ .node-image),
 .gc-prose > .node-image + .node-image {
@@ -1225,11 +1226,9 @@ mark[data-color='gray'] {
   vertical-align: top;
   width: calc((100% - 2 * var(--row-gap)) / 2 - 0.5px);
   margin-right: var(--row-gap);
-}
-/* The same space above each (the first of a page's blocks too), so their tops line up, row by row. */
-.gc-prose > .node-image:has(+ .node-image),
-.gc-prose > .node-image + .node-image {
+  /* The same space above each (the first of a page's blocks too), so their tops line up, row by row. */
   margin-top: 0.55em;
+  transition: width 0.16s ease;
 }
 .gc-prose > .node-image:has(+ .node-image + .node-image),
 .gc-prose > .node-image + .node-image:has(+ .node-image),
@@ -1243,11 +1242,24 @@ mark[data-color='gray'] {
     width: calc((100% - 2 * var(--row-gap)) / 2 - 0.5px);
   }
 }
-.gc-prose > .node-image:has(+ .node-image) .gc-image-tools,
-.gc-prose > .node-image + .node-image .gc-image-tools {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  max-width: calc(100% - 16px);
+/* An unsized picture right beside a Large (75%) picture takes the remaining 25% so they stay together. */
+@media (min-width: 561px) {
+  .gc-prose > .node-image[data-width='75%'] + .node-image:not([data-sized]) {
+    width: max(112px, calc(25% - var(--row-gap) - 0.5px));
+  }
+}
+.gc-prose > .node-image[data-sized]:has(+ .node-image),
+.gc-prose > .node-image + .node-image[data-sized] {
+  width: max(112px, calc(var(--img-size) - var(--row-gap) - 0.5px));
+  max-width: calc(100% - var(--row-gap));
+}
+.gc-prose > .node-image:has(+ .node-image) .gc-image figure,
+.gc-prose > .node-image + .node-image .gc-image figure {
+  width: 100% !important;
+}
+.gc-image[data-width] .gc-image-frame,
+.gc-image[data-width] img {
+  width: 100%;
 }
 .gc-image img {
   display: block;
@@ -1266,6 +1278,7 @@ mark[data-color='gray'] {
   z-index: 1;
   display: block;
   width: 100%;
+  min-height: 24px;
   margin-top: 6px;
   border: none;
   outline: none;
@@ -1281,7 +1294,11 @@ mark[data-color='gray'] {
   position: absolute;
   top: 8px;
   right: 8px;
+  z-index: 2;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100% - 16px);
   gap: 2px;
   padding: 3px;
   border-radius: var(--radius);

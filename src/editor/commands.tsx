@@ -36,6 +36,8 @@ import { newBuffer } from '../buffer/calc';
 import { focusNextInsertedFlow } from '../flow/FlowView';
 import { focusNextInsertedPlate } from '../plate/PlateView';
 import { newPlate } from '../plate/model';
+import { ResultGelIcon, focusNextInsertedResult } from '../result/ResultView';
+import { newResult } from '../result/model';
 import { insertDateHeading, insertReminder } from './datePrompts';
 import { SEQUENCE_EXTENSIONS } from '../bio/detect';
 import { insertBlocks } from './insertion';
@@ -80,6 +82,11 @@ export function insertBuffer(editor: Editor) {
 export function insertPlate(editor: Editor) {
   focusNextInsertedPlate();
   insertBlocks(editor, { type: 'plate', attrs: { data: newPlate(96) } });
+}
+
+export function insertResult(editor: Editor) {
+  focusNextInsertedResult();
+  insertBlocks(editor, { type: 'result', attrs: { data: newResult('blot') } });
 }
 
 export function insertFlow(editor: Editor) {
@@ -214,6 +221,15 @@ export function blockCommands(h: InsertHandlers, opts: { inTemplate: boolean }):
       keywords: 'plate layout map well wells 96 384 24 48 microplate elisa qpcr pcr samples standards blanks screen',
       group: 'Lab',
       run: (e) => insertPlate(e),
+    },
+    {
+      id: 'result',
+      title: 'Result (gel / blot)',
+      description: 'Annotate a gel or Western blot: lanes, MW ladder & bands',
+      icon: <ResultGelIcon />,
+      keywords: 'result gel blot western sds page agarose electrophoresis ladder kda bp kb band bands molecular weight densitometry figure',
+      group: 'Lab',
+      run: (e) => insertResult(e),
     },
     {
       id: 'flow',

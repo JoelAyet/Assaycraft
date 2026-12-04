@@ -526,13 +526,31 @@
     max-width: none;
   }
 
-  /* Freezers: the list of freezers above the box picked. */
+  /* Freezers: 3D viewport above the freezer list and box picked. */
+  .gc-vf3d {
+    height: 360px;
+    border-radius: 12px;
+  }
+  .gc-vf3d-pillbar {
+    top: 10px;
+    left: 10px;
+    padding: 3px 5px;
+    max-width: calc(100% - 92px);
+  }
+  .gc-vf3d-pillbar.is-right {
+    left: auto;
+    right: 10px;
+  }
+  .gc-vf3d-pillbtn {
+    padding: 3px 8px;
+    font-size: 12px;
+  }
   .gc-freezer {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
   .gc-box {
-    padding: 12px 12px 10px;
+    padding: 12px;
   }
   .gc-box-grid {
     grid-template-columns: 18px repeat(var(--cols), minmax(0, 1fr));

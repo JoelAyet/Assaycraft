@@ -7,6 +7,7 @@ import { saveConfig } from '../notebook/actions';
 import { EXAMPLE_ENTRY_ID } from '../notebook/seed';
 import { PHONE, useMediaQuery } from '../lib/useMedia';
 import { openNewEntryDialog } from './NewEntryDialog';
+import { markWhatsNewSeen, maybeShowWhatsNew } from './WhatsNew';
 import { syncSupported, useSync } from '../sync/manager';
 
 /**
@@ -27,10 +28,14 @@ export function startTour() {
 /** The first time a notebook is created in this browser. */
 export function maybeStartTour() {
   try {
-    if (localStorage.getItem(DONE_KEY)) return;
+    if (localStorage.getItem(DONE_KEY)) {
+      maybeShowWhatsNew();
+      return;
+    }
   } catch {
     /* storage unavailable: show it */
   }
+  markWhatsNewSeen();
   startTour();
 }
 

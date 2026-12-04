@@ -7,6 +7,7 @@ import { isNumericText, normalizeSheet, type SheetData } from '../sheet/model';
 import { encodeLinkPath, isRelativeFileLink, splitFragment } from '../lib/path';
 import { bufferMeta, bufferTable, normalizeBuffer, type BufferData } from '../buffer/calc';
 import { normalizePlate, plateMeta, plateTable, type PlateData } from '../plate/model';
+import { normalizeResult, resultTable, type ResultData } from '../result/model';
 import { flowToMarkdown, type FlowData } from '../flow/model';
 import { reminderMark } from '../reminders/model';
 import { normalizeAnnotations } from '../editor/annotations';
@@ -90,6 +91,23 @@ export function plateToMarkdown(input: PlateData): string {
     `<!-- gc:plate ${commentJson(plateMeta(d))} -->`,
     line(rows[0]),
     '| ' + rows[0].map(() => '---').join(' | ') + ' |',
+    ...rows.slice(1).map(line),
+  ].join('\n');
+}
+
+/** A gel or blot result figure: full annotations in a comment, strip image(s), then a lane summary table. */
+export function resultToMarkdown(input: ResultData): string {
+  const d = normalizeResult(input);
+  const rows = resultTable(d);
+  const line = (cells: string[]) => '| ' + cells.map((v) => escCell(v) || ' ').join(' | ') + ' |';
+  const imgs = d.strips
+    .filter((s) => s.src)
+    .map((s) => `![${escLinkText(s.label || d.title || (d.kind === 'gel' ? 'Gel' : 'Western blot'))}](${linkDest(s.src)})`);
+  return [
+    `<!-- gc:result ${commentJson(d)} -->`,
+    ...(imgs.length ? [...imgs, ''] : []),
+    line(rows[0]),
+    '| ' + rows[0].map((_, i) => (i === 0 ? '---:' : '---')).join(' | ') + ' |',
     ...rows.slice(1).map(line),
   ].join('\n');
 }
@@ -192,6 +210,10 @@ const nodes: Record<string, NodeFn> = {
   },
   plate(state, node) {
     state.text(plateToMarkdown(node.attrs.data as PlateData), false);
+    state.closeBlock(node);
+  },
+  result(state, node) {
+    state.text(resultToMarkdown(node.attrs.data as ResultData), false);
     state.closeBlock(node);
   },
   flow(state, node) {

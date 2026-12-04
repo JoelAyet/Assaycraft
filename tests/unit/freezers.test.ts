@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addBox,
   addFreezer,
+  drawerSlots,
   emptyFreezers,
   firstFree,
   formatFreezers,
@@ -14,10 +15,12 @@ import {
   placeText,
   posName,
   putTube,
+  rackOf,
   removeBox,
   removeFreezer,
   renameSlots,
   takeTube,
+  updateBox,
   updateFreezer,
   type Freezers,
 } from '../../src/stocks/freezers';
@@ -107,5 +110,36 @@ describe('freezers', () => {
     expect(parsed.freezers[0].shelves).toBe(20);
     expect(parsed.boxes).toHaveLength(1);
     expect(Object.keys(parsed.boxes[0].slots)).toEqual(['A1']);
+  });
+
+  it('keep boxes in racks 2…8 and drawer slots 2…4 across saves while omitting defaults', () => {
+    let f = addBox(start(), { id: 'b2', name: 'Rack 1 box', freezer: 'f1', shelf: 2, rack: 1, depth: 1, rows: 9, cols: 9, slots: {} });
+    f = addBox(f, { id: 'b3', name: 'Rack 3 slot 3', freezer: 'f1', shelf: 2, rack: 3, depth: 3, rows: 9, cols: 9, slots: {} });
+    expect('rack' in f.boxes[1]).toBe(false);
+    expect('depth' in f.boxes[1]).toBe(false);
+    expect(f.boxes[2].rack).toBe(3);
+    expect(f.boxes[2].depth).toBe(3);
+    const slots = drawerSlots([f.boxes[2], f.boxes[0]]);
+    expect(slots.map((b) => b?.id ?? null)).toEqual(['b1', null, 'b3', null]);
+    const roundtrip = parseFreezers(formatFreezers(f));
+    expect(roundtrip).toEqual(f);
+    const backToOne = updateBox(roundtrip, 'b3', { rack: 1, depth: 1 });
+    expect('rack' in backToOne.boxes[2]).toBe(false);
+    expect('depth' in backToOne.boxes[2]).toBe(false);
+    expect(rackOf(backToOne.boxes[2])).toBe(1);
+  });
+
+  it('configure racks, drawers and boxes per drawer on a freezer and clamp boxes when shrunk', () => {
+    let f = addFreezer(emptyFreezers(), { id: 'f2', name: '−80 °C B', temp: '−80 °C', racks: 6, shelves: 5, boxesPerDrawer: 3 });
+    expect(f.freezers[0]).toEqual({ id: 'f2', name: '−80 °C B', temp: '−80 °C', shelves: 5, racks: 6, boxesPerDrawer: 3 });
+    f = addBox(f, { id: 'b9', name: 'Deep box', freezer: 'f2', shelf: 5, rack: 6, depth: 3, rows: 9, cols: 9, slots: {} });
+    expect(parseFreezers(formatFreezers(f))).toEqual(f);
+    expect(drawerSlots(f.boxes, f.freezers[0].boxesPerDrawer).map((b) => b?.id ?? null)).toEqual([null, null, 'b9']);
+
+    // Shrinking racks, shelves and boxes per drawer moves existing boxes inward and omits default 4s.
+    const shrunk = updateFreezer(f, 'f2', { racks: 4, shelves: 3, boxesPerDrawer: 2 });
+    expect('racks' in shrunk.freezers[0]).toBe(false);
+    expect(shrunk.freezers[0].boxesPerDrawer).toBe(2);
+    expect(shrunk.boxes[0]).toMatchObject({ shelf: 3, rack: 4, depth: 2 });
   });
 });
