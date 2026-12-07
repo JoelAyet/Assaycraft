@@ -62,6 +62,34 @@ test('the sidebar collapses to icons, opens over the page when pointed at, and s
   await expect(sidebar(page)).toHaveClass(/is-rail/);
   await page.keyboard.press('ControlOrMeta+\\');
   await expect(sidebar(page)).not.toHaveClass(/is-collapsed/);
+
+  // Scrolled down in Projects, collapsing (or leaving peek) returns the rail to the top so top icons stay visible.
+  await page.evaluate(() => {
+    const tree = document.querySelector('.gc-tree');
+    if (tree) {
+      const filler = document.createElement('div');
+      filler.style.height = '1200px';
+      tree.appendChild(filler);
+    }
+    const scroller = document.querySelector('.gc-sidebar-scroll');
+    if (scroller) scroller.scrollTop = 450;
+  });
+  await page.keyboard.press('ControlOrMeta+\\');
+  await expect(sidebar(page)).toHaveClass(/is-rail/);
+  await expect.poll(() => page.evaluate(() => document.querySelector('.gc-sidebar-scroll')!.scrollTop)).toBe(0);
+  expect((await page.locator('.gc-nav-item', { hasText: 'Home' }).boundingBox())!.y).toBeGreaterThan(0);
+
+  await page.mouse.move(30, 300);
+  await expect(sidebar(page)).toHaveClass(/is-peek/);
+  await page.evaluate(() => {
+    const scroller = document.querySelector('.gc-sidebar-scroll');
+    if (scroller) scroller.scrollTop = 450;
+  });
+  await page.mouse.move(900, 400);
+  await expect(sidebar(page)).toHaveClass(/is-rail/);
+  await expect.poll(() => page.evaluate(() => document.querySelector('.gc-sidebar-scroll')!.scrollTop)).toBe(0);
+  expect((await page.locator('.gc-nav-item', { hasText: 'Home' }).boundingBox())!.y).toBeGreaterThan(0);
+
   expect(errors).toEqual([]);
 });
 
