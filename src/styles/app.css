@@ -110,21 +110,55 @@
   .gc-sidebar.is-collapsed > .gc-new-btn {
     width: 240px;
   }
+  .gc-sidebar.is-collapsed > .gc-sidebar-scroll {
+    flex-shrink: 1;
+    min-height: 0;
+  }
   .gc-sidebar.is-rail .gc-sidebar-scroll {
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 10px;
+  }
+  .gc-sidebar.is-rail .gc-notebook-btn {
+    padding-left: 9px;
   }
   .gc-sidebar.is-rail :is(.gc-notebook-name, .gc-notebook-chevron, .gc-collapse-btn) {
     visibility: hidden;
   }
-  /* The rows keep their height; only the icon is left in them. */
+  /* The rows keep their height; only the icon is left in them, centered with Logo, Search and +. */
   .gc-sidebar.is-rail :is(.gc-nav-label, .gc-nav-count, .gc-nav-actions) {
     display: none;
   }
-  .gc-sidebar.is-rail :is(.gc-section-head, .gc-tree, .gc-sidebar-foot > *) {
+  .gc-sidebar.is-rail :is(.gc-section-head > *, .gc-sidebar-foot > *) {
     visibility: hidden;
+  }
+  .gc-sidebar.is-rail .gc-section:has(.gc-tree) {
+    display: none;
+  }
+  .gc-sidebar.is-rail .gc-section-head {
+    position: relative;
+  }
+  .gc-sidebar.is-rail .gc-section-head::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    width: 24px;
+    height: 1px;
+    background: var(--border);
+  }
+  .gc-sidebar.is-rail .gc-nav {
+    margin-bottom: 0;
+  }
+  .gc-sidebar.is-rail .gc-nav-trash {
+    margin-top: auto;
+    padding-top: 8px;
   }
   .gc-sidebar.is-rail .gc-nav-item {
     width: 44px;
+    padding: 0;
+    justify-content: center;
   }
   /* Search and New entry as round icon buttons. */
   .gc-sidebar.is-rail > :is(.gc-search-btn, .gc-new-btn) {
