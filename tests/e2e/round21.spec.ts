@@ -62,6 +62,57 @@ test('the sidebar collapses to icons, opens over the page when pointed at, and s
   await expect(sidebar(page)).toHaveClass(/is-rail/);
   await page.keyboard.press('ControlOrMeta+\\');
   await expect(sidebar(page)).not.toHaveClass(/is-collapsed/);
+
+  // Scrolled down in Projects, collapsing (or leaving peek) returns the rail to the top so top icons stay visible.
+  await page.evaluate(() => {
+    const tree = document.querySelector('.gc-tree');
+    if (tree) {
+      const filler = document.createElement('div');
+      filler.style.height = '1200px';
+      tree.appendChild(filler);
+    }
+    const scroller = document.querySelector('.gc-sidebar-scroll');
+    if (scroller) scroller.scrollTop = 450;
+  });
+  await page.keyboard.press('ControlOrMeta+\\');
+  await expect(sidebar(page)).toHaveClass(/is-rail/);
+  await expect.poll(() => page.evaluate(() => document.querySelector('.gc-sidebar-scroll')!.scrollTop)).toBe(0);
+  expect((await page.locator('.gc-nav-item', { hasText: 'Home' }).boundingBox())!.y).toBeGreaterThan(0);
+
+  // Rail icons align vertically with the Search and + buttons, and Trash stays visible despite long Projects.
+  const railCheck = await page.evaluate(() => {
+    const cx = (sel: string) => {
+      const r = document.querySelector(sel)!.getBoundingClientRect();
+      return r.x + r.width / 2;
+    };
+    const trash = document.querySelector('.gc-nav-trash .gc-nav-item')!.getBoundingClientRect();
+    const foot = document.querySelector('.gc-sidebar-foot')!.getBoundingClientRect();
+    return {
+      logo: cx('.gc-logo'),
+      search: cx('.gc-search-btn svg'),
+      plus: cx('.gc-new-btn svg'),
+      home: cx('.gc-nav-item svg'),
+      trash: cx('.gc-nav-trash .gc-nav-item svg'),
+      trashVisible: trash.top > 0 && trash.bottom <= foot.top + 1,
+    };
+  });
+  expect(Math.abs(railCheck.logo - railCheck.plus)).toBeLessThanOrEqual(1);
+  expect(Math.abs(railCheck.home - railCheck.plus)).toBeLessThanOrEqual(1);
+  expect(Math.abs(railCheck.home - railCheck.search)).toBeLessThanOrEqual(1);
+  expect(Math.abs(railCheck.trash - railCheck.plus)).toBeLessThanOrEqual(1);
+  expect(railCheck.trashVisible).toBe(true);
+
+  await page.mouse.move(30, 300);
+  await expect(sidebar(page)).toHaveClass(/is-peek/);
+  await page.evaluate(() => {
+    const scroller = document.querySelector('.gc-sidebar-scroll');
+    if (scroller) scroller.scrollTop = 450;
+  });
+  await page.mouse.move(900, 400);
+  await expect(sidebar(page)).toHaveClass(/is-rail/);
+  await expect.poll(() => page.evaluate(() => document.querySelector('.gc-sidebar-scroll')!.scrollTop)).toBe(0);
+  expect((await page.locator('.gc-nav-item', { hasText: 'Home' }).boundingBox())!.y).toBeGreaterThan(0);
+
   expect(errors).toEqual([]);
 });
 

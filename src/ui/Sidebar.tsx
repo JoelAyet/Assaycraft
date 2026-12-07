@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -549,6 +550,8 @@ function useCollapsible(aside: RefObject<HTMLElement | null>) {
   const timer = useRef(0);
   const inside = useRef(false);
   const save = (next: boolean) => {
+    window.clearTimeout(timer.current);
+    inside.current = false;
     collapsedRef.current = next;
     setCollapsed(next);
     setPeek(false);
@@ -632,8 +635,14 @@ export function Sidebar() {
   const theme = useNotebook((s) => s.theme);
   const navOpen = useNotebook((s) => s.navOpen);
   const asideRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   useSheetFocus(asideRef, navOpen, () => setState({ navOpen: false }));
   const { collapsed, peek, toggle: toggleCollapsed, handlers } = useCollapsible(asideRef);
+  const isRail = collapsed && !peek;
+  // Collapsing to the icon rail hides the Projects tree; return to the top so the top nav icons stay visible.
+  useLayoutEffect(() => {
+    if (isRail && scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [isRail]);
   const trashCount = useNotebook((s) => s.trash.length);
   const [expanded, setExpanded] = useState<Set<string>>(loadExpanded);
 
@@ -727,7 +736,7 @@ export function Sidebar() {
       {collapsed && <div className="gc-sidebar-spacer" aria-hidden="true" />}
       <aside
         ref={asideRef}
-        className={`gc-sidebar ${navOpen ? 'is-open' : ''} ${collapsed ? 'is-collapsed' : ''} ${collapsed && !peek ? 'is-rail' : ''} ${peek ? 'is-peek' : ''}`}
+        className={`gc-sidebar ${navOpen ? 'is-open' : ''} ${collapsed ? 'is-collapsed' : ''} ${isRail ? 'is-rail' : ''} ${peek ? 'is-peek' : ''}`}
         aria-label="Notebook"
         // On a phone, open, it covers the page: a dialog, with focus in it until it closes.
         role={navOpen ? 'dialog' : undefined}
@@ -770,7 +779,7 @@ export function Sidebar() {
         >
           <Plus /> New entry
         </button>
-        <div className="gc-sidebar-scroll">
+        <div ref={scrollRef} className="gc-sidebar-scroll">
           <nav className="gc-nav">
             <NavItem icon={<Home />} label="Home" active={route.name === 'home'} onClick={() => navigate({ name: 'home' })} />
             <NavItem icon={<CalendarDays />} label="Calendar" active={route.name === 'calendar'} onClick={() => navigate({ name: 'calendar' })} />
