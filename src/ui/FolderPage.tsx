@@ -195,9 +195,7 @@ export function FolderPage({ path }: { path: string }) {
             <tbody>
               {rows.map((d) => (
                 <tr key={d.path} onClick={() => navigate({ name: 'doc', path: d.path })} onContextMenu={(e) => openContextMenu(e, entryMenu(d))}>
-                  <td className="col-id">
-                    <span className="id-chip">{d.id}</span>
-                  </td>
+                  <td className="col-id">{d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">Planned</span>}</td>
                   <td className="col-title">{d.title}</td>
                   <td className="col-status">
                     <StatusPill status={statusOf(statuses, d.status)} />

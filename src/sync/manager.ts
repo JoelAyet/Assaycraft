@@ -486,10 +486,17 @@ export async function newPairing(): Promise<string> {
         if (run.id) return void runEngine(run, cur.vault, s, cur.hashes, run.id);
         clearTimeout(pendingExpiry);
         void (async () => {
-          // A phone used the code: it is paired from now on (replacing an earlier pairing of the same phone).
+          // A phone used the code: it is paired from now on (replacing an earlier pairing of the same phone,
+          // keeping its sync base so files already renamed/moved do not come back as duplicates).
           const pairing: Pairing = { id: newSecret().slice(0, 12), secret, device: s.peer.device, deviceId: s.peer.deviceId, paired: Date.now() };
           const nb = await getKnownNotebook(cur.vault.id);
-          for (const old of nb?.pairings ?? []) if (old.deviceId === pairing.deviceId) await forgetPairing(old.id, false);
+          let carriedBase: unknown;
+          for (const old of nb?.pairings ?? []) {
+            if (old.deviceId !== pairing.deviceId) continue;
+            if (carriedBase === undefined) carriedBase = await loadRecord('base', old.id).catch(() => undefined);
+            await forgetPairing(old.id, false);
+          }
+          if (carriedBase !== undefined) await saveRecord('base', pairing.id, carriedBase).catch(() => undefined);
           await updateKnownNotebook(cur.vault.id, (k) => ({ ...k, pairings: [...(k.pairings ?? []), pairing] }));
           run.id = pairing.id;
           pendingRun = null;
@@ -600,10 +607,10 @@ export function linkToComputer(secret: string, onStatus: (s: LinkProgress) => vo
           if (!nb) throw new Error('The computer has no notebook open.');
           report({ computer: s.peer.device, notebook: nb.name });
           making ??= (async () => {
-            const existing = (await listKnownNotebooks()).find((k) => k.link?.notebook === nb.id);
+            const existing = (await listKnownNotebooks()).find((k) => k.link?.notebook === nb.id || (!k.link && k.lastLinkedNotebook === nb.id));
             const raw = existing ? await IdbVault.open(existing.id, existing.name) : await createBrowserVault(nb.name);
             const link: ComputerLink = { secret, computer: s.peer.device, notebook: nb.id, paired: Date.now() };
-            await updateKnownNotebook(raw.id, (k) => ({ ...k, link }));
+            await updateKnownNotebook(raw.id, (k) => ({ ...k, link, lastLinkedNotebook: nb.id }));
             return new SyncableVault(raw);
           })();
           const v = await making;
@@ -656,7 +663,12 @@ export async function unlinkFromComputer(tellComputer = true) {
     stopRun(run);
     current?.runs.delete('computer');
   }
-  if (current) await updateKnownNotebook(current.vault.id, (nb) => ({ ...nb, link: undefined }));
+  if (current)
+    await updateKnownNotebook(current.vault.id, (nb) => ({
+      ...nb,
+      link: undefined,
+      lastLinkedNotebook: nb.link?.notebook ?? nb.lastLinkedNotebook,
+    }));
   useSync.setState({ role: null, peers: {} });
   if (!tellComputer) hooks?.notice('The computer disconnected this device. The notebook stays here, stored in this browser.');
 }

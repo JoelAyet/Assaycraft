@@ -583,4 +583,44 @@ describe('sync engine', () => {
     await vi.waitFor(() => expect(d.mobile.text('Notes/Active.md')).toBe('draft 2'));
     same(d);
   });
+
+  it('with no base, deletes a stale file on the phone when hadVersion knows it was moved or trashed', async () => {
+    const oldPath = 'Projects/EXP-0001 Old title.md';
+    const newPath = 'Projects/EXP-0001 New title.md';
+    // Seed history hash of 'old content', then test fresh re-pair (no base) with moved file on PC + old file on phone:
+    const dTemp = devices({ [oldPath]: 'old content' });
+    await dTemp.connect();
+    const hOld = dTemp.base()[oldPath];
+
+    const d2 = devices({ [newPath]: 'new title content' }, { [oldPath]: 'old content' });
+    d2.hadBefore(oldPath, hOld);
+    await d2.connect();
+    expect(d2.pc.text(newPath)).toBe('new title content');
+    expect(d2.pc.text(oldPath)).toBeUndefined();
+    expect(d2.mobile.text(oldPath)).toBeUndefined();
+    same(d2);
+  });
+
+  it('with no base, still pulls offline phone edits on a renamed path instead of dropping them', async () => {
+    const oldPath = 'Projects/EXP-0001 Old.md';
+    const newPath = 'Projects/EXP-0001 New.md';
+    const d = devices({ [newPath]: 'renamed on computer' }, { [oldPath]: 'edited offline on phone' });
+    const hKnown = devices({ [oldPath]: 'original version before phone edit' });
+    await hKnown.connect();
+    d.hadBefore(oldPath, hKnown.base()[oldPath]);
+    await d.connect();
+    expect(d.pc.text(oldPath)).toBe('edited offline on phone');
+    expect(d.pc.text(newPath)).toBe('renamed on computer');
+    same(d);
+  });
+
+  it('reconciles macOS NFD paths with NFC paths without creating duplicates', async () => {
+    const nfd = 'Projects/Cafe\u0301 note.md';
+    const nfc = 'Projects/Caf\u00e9 note.md';
+    const d = devices({ [nfd]: 'same notes' }, { [nfc]: 'same notes' });
+    await d.connect();
+    expect([...d.pc.files.keys()]).toEqual([nfd]);
+    expect([...d.mobile.files.keys()]).toEqual([nfc]);
+    expect(d.conflicts).toEqual([]);
+  });
 });

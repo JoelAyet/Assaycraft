@@ -164,8 +164,8 @@ export function recordVersion(
   });
 }
 
-/** A document without an ID was renamed or moved: its history follows it. */
-export function moveHistory(v: Vault, from: { path: string }, to: { path: string }): Promise<void> {
+/** A document without an ID was renamed or moved (or gained an ID on start): its history follows it. */
+export function moveHistory(v: Vault, from: { id?: string; path: string }, to: { id?: string; path: string }): Promise<void> {
   const a = historyPathFor(from);
   const b = historyPathFor(to);
   if (a === b) return Promise.resolve();

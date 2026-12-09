@@ -34,7 +34,7 @@ import { useDocsBesidesSaves } from '../notebook/useDocs';
 import { LAYOUT, type DocMeta } from '../notebook/model';
 import { dirname, isInside, relative } from '../lib/path';
 import { entriesById, flowProgress, normalizeFlow, type FlowData, type FlowStep } from './model';
-import { LOCALE, localDate } from '../lib/dates';
+import { LOCALE } from '../lib/dates';
 
 /** Set by the "insert flow" command so a new flow starts with the cursor in its first step. */
 let focusNextFlow = false;
@@ -240,8 +240,8 @@ export function FlowView({ node, updateAttributes, editor, getPos, deleteNode }:
     openNewEntryDialog({
       heading: `Start step ${i + 1}`,
       title: step.title,
-      // On the day planned for it, if there is one.
-      ...(step.date ? { date: step.date, status: step.date > localDate() ? 'planned' : 'in-progress' } : {}),
+      // Explicitly starting a step begins the experiment now, assigning its ID on creation.
+      ...(step.date ? { date: step.date, status: 'in-progress' } : {}),
       templatePath: templateOf(step)?.path ?? null,
       folder: isInside(ctx.path, LAYOUT.projects) ? dirname(ctx.path) : undefined,
       onCreated: (path) => {
@@ -268,7 +268,12 @@ export function FlowView({ node, updateAttributes, editor, getPos, deleteNode }:
       <EntryPicker
         title={`Link an entry to step ${i + 1}`}
         close={close}
-        exclude={[ctx.path]}
+        exclude={[
+          ctx.path,
+          ...Object.values(useNotebook.getState().docs)
+            .filter((d) => d.kind === 'entry' && !d.id)
+            .map((d) => d.path),
+        ]}
         placeholder="Search entries by ID, title or tag…"
         onPick={(d) => linkStep(i, d)}
       />

@@ -43,6 +43,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Play,
   Plus,
   Search,
   Settings,
@@ -57,7 +58,7 @@ import {
 import { syncSupported, useSync } from '../sync/manager';
 import { peerStatus } from './PhonePage';
 import { BUILTIN_EXPERIMENTS_BOARD, navigate, setState, setTheme, toast, useNotebook, type Route } from '../notebook/store';
-import { LAYOUT, type DocMeta } from '../notebook/model';
+import { isPlannedEntry, LAYOUT, type DocMeta } from '../notebook/model';
 import { useDocsBesidesSaves } from '../notebook/useDocs';
 import {
   closeNotebook,
@@ -79,6 +80,7 @@ import { openNewBoardDialog } from './NewBoardDialog';
 import { startTour } from './Tour';
 import { tip } from './Tooltip';
 import { openNewEntryDialog } from './NewEntryDialog';
+import { startPlannedExperiment } from './PlanEntryDialog';
 import { MoveDialog } from './MoveDialog';
 import { basename, dirname, isInside } from '../lib/path';
 import { downloadBlob, pickFiles } from '../lib/download';
@@ -254,6 +256,9 @@ export function moveDocWithPrompt(path: string) {
 export function entryMenu(d: DocMeta): MenuItemSpec[] {
   return [
     { label: 'Open', icon: <FileText />, onSelect: () => navigate({ name: 'doc', path: d.path }) },
+    ...(isPlannedEntry(d)
+      ? [{ label: 'Start experiment', icon: <Play />, onSelect: () => void startPlannedExperiment(d.path, { open: true }) }]
+      : []),
     { label: 'Duplicate', icon: <Copy />, onSelect: () => void duplicateDoc(d.path) },
     { label: 'Move to…', icon: <FolderInput />, onSelect: () => moveDocWithPrompt(d.path) },
     'sep',
@@ -412,7 +417,7 @@ function TreeEntry({ doc, depth, route, steps }: { doc: DocMeta; depth: number; 
       {...goTo(() => navigate({ name: 'doc', path: doc.path }), active)}
       onClick={() => navigate({ name: 'doc', path: doc.path })}
       onContextMenu={(e) => openContextMenu(e, entryMenu(doc))}
-      title={`${doc.id} ${doc.title}`}
+      title={doc.id ? `${doc.id} ${doc.title}` : doc.title}
     >
       <span className={`gc-status-dot tone-${st?.color ?? 'gray'}`} />
       {doc.id && <span className="gc-tree-id">{doc.id}</span>}

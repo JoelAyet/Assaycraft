@@ -8,7 +8,7 @@ import { LAYOUT } from '../notebook/model';
 import { fillText, type TemplateVariable } from '../templates/engine';
 import { localDate } from '../lib/dates';
 
-const LAST_FOLDER_KEY = 'assaycraft:lastFolder';
+export const LAST_FOLDER_KEY = 'assaycraft:lastFolder';
 
 function lastFolder(): string | null {
   try {

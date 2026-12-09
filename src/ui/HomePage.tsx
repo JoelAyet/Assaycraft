@@ -3,12 +3,14 @@ import {
   ArrowRight,
   BookOpen,
   CalendarDays,
+  CalendarPlus,
   CheckSquare,
   FilePlus2,
   FileUp,
   FlaskConical,
   LayoutTemplate,
   ListTodo,
+  Play,
   Plus,
   Blocks,
 } from 'lucide-react';
@@ -17,10 +19,11 @@ import { Logo } from './Sidebar';
 import { ActivityGraph } from './ActivityGraph';
 import { ABOUT } from '../lib/about';
 import { navigate, setState, useNotebook } from '../notebook/store';
-import { backlinksOf, boardCards, docSpan, isExample, isTask, LAYOUT, type DocMeta } from '../notebook/model';
+import { backlinksOf, boardCards, docSpan, isExample, isPlannedEntry, isTask, LAYOUT, type DocMeta } from '../notebook/model';
 import { createCard } from '../notebook/actions';
 import { excerpt, previewText } from '../notebook/text';
 import { openNewEntryDialog } from './NewEntryDialog';
+import { openPlanDialog, startPlannedExperiment } from './PlanEntryDialog';
 import { openNewProtocolDialog, pickAndImportPdfs } from './protocols';
 import { StatusPill, statusOf } from './status';
 import { dirname, join } from '../lib/path';
@@ -60,6 +63,12 @@ export function HomePage() {
   const openCards = cards.filter((c) => !isDoneCard(c));
   const overdue = openCards.filter((c) => c.due && c.due < today);
 
+  const plannedEntries = entries.filter((d) => isPlannedEntry(d) && !isExample(d) && docSpan(d));
+  const overduePlans = plannedEntries
+    .filter((d) => docSpan(d)!.end < today)
+    .sort((a, b) => docSpan(a)!.start.localeCompare(docSpan(b)!.start) || a.title.localeCompare(b.title));
+  const readyPlanCount = plannedEntries.filter((d) => docSpan(d)!.start <= today).length;
+
   const recent = [...entries].sort((a, b) => (b.modified ?? '').localeCompare(a.modified ?? '')).slice(0, 4);
   // An entry's preview in its own words: what it repeats of its template is left out.
   // (Its template's sub-templates count too: their blocks were copied into the entry.)
@@ -87,11 +96,14 @@ export function HomePage() {
     .sort((a, b) => a.span.start.localeCompare(b.span.start) || (a.d.time ?? '').localeCompare(b.d.time ?? ''))
     .slice(0, 8);
 
-  // No counts: only what needs doing. Overdue tasks are not in the next 7 days, so they are named here.
+  // No counts: only what needs doing. Overdue tasks and due/overdue planned experiments are named here.
+  const ledeParts: string[] = [];
+  if (readyPlanCount) ledeParts.push(`${plural(readyPlanCount, 'planned experiment')} ready to start`);
+  if (overdue.length) ledeParts.push(`${plural(overdue.length, 'task')} overdue`);
   const lede = !entries.length
     ? 'A fresh notebook. Start with an entry, or set up the protocols and templates you use most.'
-    : overdue.length
-      ? `${plural(overdue.length, 'task')} overdue.`
+    : ledeParts.length
+      ? `${ledeParts.join(' · ')}.`
       : null;
 
   return (
@@ -109,6 +121,9 @@ export function HomePage() {
             {lede && <p className="gc-lede">{lede}</p>}
           </div>
           <div className="gc-home-actions">
+            <button className="btn" onClick={() => openPlanDialog({})}>
+              <CalendarPlus /> Plan experiment
+            </button>
             {boards[0] && (
               <button className="btn" onClick={() => void createCard(dirname(boards[0].path), { open: true })}>
                 <ListTodo /> New task
@@ -156,7 +171,7 @@ export function HomePage() {
                         <span className="gc-home-lead-title">{d.title}</span>
                         {own(d) && <span className="gc-home-lead-excerpt">{excerpt(own(d), 180)}</span>}
                         <span className="gc-home-lead-foot">
-                          <span className="id-chip">{d.id}</span>
+                          {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">Planned</span>}
                           <StatusPill status={st} />
                           <span className="gc-home-when">edited {formatRelative(d.modified)}</span>
                         </span>
@@ -182,7 +197,7 @@ export function HomePage() {
                               <span className="gc-list-title">{d.title}</span>
                               {own(d) && <span className="gc-home-row-excerpt">{excerpt(own(d), 90)}</span>}
                             </span>
-                            <span className="id-chip">{d.id}</span>
+                            {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">Planned</span>}
                             <StatusPill status={st} />
                             <span className="gc-list-when">{formatRelative(d.modified)}</span>
                           </button>
@@ -204,18 +219,39 @@ export function HomePage() {
                 Calendar <ArrowRight />
               </button>
             </header>
-            {upcoming.length === 0 && overdue.length === 0 ? (
+            {upcoming.length === 0 && overdue.length === 0 && overduePlans.length === 0 ? (
               <div className="empty-state">
                 <CalendarDays />
                 <p>Nothing scheduled this week.</p>
-                {boards[0] && (
-                  <button className="btn btn-sm" onClick={() => void createCard(dirname(boards[0].path), { open: true })}>
-                    <ListTodo /> Plan a task
+                <div className="gc-empty-actions">
+                  <button className="btn btn-sm" onClick={() => openPlanDialog({})}>
+                    <CalendarPlus /> Plan experiment
                   </button>
-                )}
+                  {boards[0] && (
+                    <button className="btn btn-sm" onClick={() => void createCard(dirname(boards[0].path), { open: true })}>
+                      <ListTodo /> Plan a task
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <ul className="gc-list">
+                {overduePlans.map((d) => (
+                  <li key={'p' + d.path} className="gc-list-action-row is-ready">
+                    <button className="gc-list-row" onClick={() => navigate({ name: 'doc', path: d.path })}>
+                      <FlaskConical className="gc-list-icon" />
+                      <span className="gc-list-title">{d.title}</span>
+                      <span className="pill pill-sq tone-blue">ready</span>
+                    </button>
+                    <button
+                      className="btn btn-sm btn-primary gc-start-chip"
+                      title="Assign an experiment ID and start now"
+                      onClick={() => void startPlannedExperiment(d.path, { open: true })}
+                    >
+                      <Play /> Start
+                    </button>
+                  </li>
+                ))}
                 {overdue.map((d) => (
                   <li key={'o' + d.path}>
                     <button className="gc-list-row" onClick={() => setState({ peek: d.path })}>
@@ -225,23 +261,51 @@ export function HomePage() {
                     </button>
                   </li>
                 ))}
-                {upcoming.map(({ d, span }) => (
-                  <li key={d.path}>
-                    <button
-                      className="gc-list-row"
-                      onClick={() => (d.kind === 'card' ? setState({ peek: d.path }) : navigate({ name: 'doc', path: d.path }))}
-                    >
-                      {d.kind === 'card' ? <CheckSquare className="gc-list-icon" /> : <FlaskConical className="gc-list-icon" />}
-                      <span className="gc-list-title">{d.title}</span>
-                      <span className="gc-list-when">
-                        {span.start <= today
-                          ? 'Today'
-                          : new Date(span.start + 'T00:00:00').toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric' })}
-                        {d.kind === 'entry' && d.time && span.start >= today && ` · ${formatTime(d.time)}`}
-                      </span>
-                    </button>
-                  </li>
-                ))}
+                {upcoming.map(({ d, span }) => {
+                  const planned = d.kind === 'entry' && isPlannedEntry(d);
+                  const ready = planned && span.start <= today;
+                  if (planned) {
+                    return (
+                      <li key={d.path} className={`gc-list-action-row is-planned ${ready ? 'is-ready' : ''}`}>
+                        <button className="gc-list-row" onClick={() => navigate({ name: 'doc', path: d.path })}>
+                          <FlaskConical className="gc-list-icon" />
+                          <span className="gc-list-title">{d.title}</span>
+                          {ready && <span className="pill pill-sq tone-blue">ready</span>}
+                          <span className="gc-list-when">
+                            {span.start <= today
+                              ? 'Today'
+                              : new Date(span.start + 'T00:00:00').toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric' })}
+                            {d.time && span.start >= today && ` · ${formatTime(d.time)}`}
+                          </span>
+                        </button>
+                        <button
+                          className={`btn btn-sm ${ready ? 'btn-primary' : ''} gc-start-chip`}
+                          title="Assign an experiment ID and start now"
+                          onClick={() => void startPlannedExperiment(d.path, { open: true })}
+                        >
+                          <Play /> Start
+                        </button>
+                      </li>
+                    );
+                  }
+                  return (
+                    <li key={d.path}>
+                      <button
+                        className="gc-list-row"
+                        onClick={() => (d.kind === 'card' ? setState({ peek: d.path }) : navigate({ name: 'doc', path: d.path }))}
+                      >
+                        {d.kind === 'card' ? <CheckSquare className="gc-list-icon" /> : <FlaskConical className="gc-list-icon" />}
+                        <span className="gc-list-title">{d.title}</span>
+                        <span className="gc-list-when">
+                          {span.start <= today
+                            ? 'Today'
+                            : new Date(span.start + 'T00:00:00').toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric' })}
+                          {d.kind === 'entry' && d.time && span.start >= today && ` · ${formatTime(d.time)}`}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>

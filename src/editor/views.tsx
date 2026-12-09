@@ -42,6 +42,7 @@ import { heicToJpeg, isHeicName } from '../lib/heic';
 import { AnnotationEditor, AnnotationLayer, normalizeAnnotations, type Annotation } from './annotate';
 import { writeClipboard } from '../lib/clipboard';
 import { columnName, isXlsxName, openXlsx, type XlsxBook, type XlsxSheet } from '../lib/xlsx';
+import { NodeInput, NodeTextarea } from './NodeInput';
 
 function useEditable(editor: NodeViewProps['editor']) {
   return useEditorState({ editor, selector: (s) => s.editor.isEditable });
@@ -299,7 +300,7 @@ export function ImageView({ node, updateAttributes, selected, editor, deleteNode
           </div>
         )}
         {(editable || node.attrs.alt) && (
-          <input
+          <NodeInput
             className="gc-caption"
             value={String(node.attrs.alt ?? '')}
             placeholder={editable ? 'Add a caption…' : ''}
@@ -704,7 +705,7 @@ export function RawView({ node, updateAttributes, editor, selected }: NodeViewPr
         )}
       </div>
       {edit ? (
-        <textarea className="gc-raw-edit mono" value={content} rows={rows} onChange={(e) => updateAttributes({ content: e.target.value })} />
+        <NodeTextarea className="gc-raw-edit mono" value={content} rows={rows} onChange={(e) => updateAttributes({ content: e.target.value })} />
       ) : (
         <pre className="gc-raw-pre" contentEditable={false}>
           {content}

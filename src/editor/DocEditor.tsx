@@ -23,7 +23,7 @@ import { adoptPastedFiles, markCopiedFiles, resolvePastedFiles } from './clipboa
 import { cleanOfficeHtml, pasteAsFiles } from './officePaste';
 import { CalendarWeekView } from '../calendar/CalendarWeekView';
 import { pickFiles } from '../lib/download';
-import { readDoc, registerOpenDoc, saveBody, setLoadedBody, takeQuietReload, touchDoc } from '../notebook/actions';
+import { currentPath, readDoc, registerOpenDoc, saveBody, setLoadedBody, takeQuietReload, touchDoc } from '../notebook/actions';
 import { getState, navigate, toast, useNotebook } from '../notebook/store';
 import type { DocMeta } from '../notebook/model';
 import { openCitePicker, openEntryLinkPicker, openSubtemplatePicker } from '../ui/pickers';
@@ -318,11 +318,12 @@ function DocEditorInner({ path, meta, initialBody, readOnly, placeholder, compac
       path,
       () => serializeMarkdown(editor.state.doc),
       () => {
-        void readDoc(pathRef.current).then(({ body }) => {
+        const cur = currentPath(pathRef.current);
+        void readDoc(cur).then(({ body }) => {
           if (editor.isDestroyed) return;
           editor.commands.setContent(parseMarkdown(body).toJSON(), { emitUpdate: false });
-          setLoadedBody(pathRef.current, serializeMarkdown(editor.state.doc));
-          if (!takeQuietReload(pathRef.current)) toast('Reloaded changes made outside Assaycraft');
+          setLoadedBody(cur, serializeMarkdown(editor.state.doc));
+          if (!takeQuietReload(cur)) toast('Reloaded changes made outside Assaycraft');
         });
       },
       initial,

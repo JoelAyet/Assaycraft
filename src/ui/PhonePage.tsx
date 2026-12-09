@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, CopyCheck, Laptop, RefreshCw, Smartphone, Unlink } from 'lucide-react';
 import { navigate, useNotebook, toast } from '../notebook/store';
-import { findSyncCopies, trashSyncCopies, type SyncCopy } from '../notebook/actions';
+import { findSyncCopies, keepOneDuplicate, renumberDuplicate, trashSyncCopies, type SyncCopy } from '../notebook/actions';
+import { basename } from '../lib/path';
 import { formatRelative } from '../lib/dates';
 import { PageHead, PhoneBar } from './PageHeader';
 import { confirmDialog } from './overlay';
@@ -47,14 +48,14 @@ function CopyLink({ url }: { url: string }) {
 }
 
 /**
- * The copies kept when a page had been changed on both devices. Most are only the other device's
- * older version of the page (it had not caught up yet): those can go, in one go, to the trash.
+ * The copies kept when a page had been changed on both devices, or created with a duplicate ID
+ * while offline. Most are only an older version or exact repeat and can go safely to the trash.
  */
-function SyncCopies() {
-  // Looked for again when such a copy comes or goes.
+export function SyncCopies() {
+  // Looked for again when docs are added, renamed, re-ID'd, or saved.
   const key = useNotebook((s) =>
-    Object.keys(s.docs)
-      .filter((p) => p.includes(' (from '))
+    Object.values(s.docs)
+      .map((d) => `${d.path}:${d.id}:${d.mtime}`)
       .sort()
       .join('|'),
   );
@@ -72,23 +73,29 @@ function SyncCopies() {
   }, [key, round]);
   if (!found || (!found.older.length && !found.differ.length)) return null;
   const { older, differ } = found;
-  const tidy = async () => {
+  const runAction = async (fn: () => Promise<void>) => {
     setBusy(true);
     try {
-      const n = await trashSyncCopies(older);
-      toast(`${n} older ${n === 1 ? 'copy' : 'copies'} moved to the trash.`, 'success');
+      await fn();
     } catch (err) {
-      toast(`The copies could not all be moved: ${(err as Error).message}`, 'error');
+      toast((err as Error).message, 'error');
     } finally {
       setBusy(false);
       setRound((r) => r + 1);
     }
   };
+  const tidy = () =>
+    void runAction(async () => {
+      const n = await trashSyncCopies(older);
+      toast(`${n} older ${n === 1 ? 'copy' : 'copies'} moved to the trash.`, 'success');
+    }).catch((err) => toast(`The copies could not all be moved: ${(err as Error).message}`, 'error'));
+
   return (
     <section className="gc-settings-section">
       <h2>Pages kept twice</h2>
       <p className="muted">
-        When a page had been changed on both devices before they caught up, the other device’s version was kept next to it, as “… (from …)”.
+        When a page had been changed on both devices before they caught up, or two devices made pages with the same ID, both versions were kept so
+        nothing is lost.
       </p>
       {older.length > 0 && (
         <div className="gc-storage-card">
@@ -101,7 +108,7 @@ function SyncCopies() {
               Each is the same as its page, or a version the page had before (it is in the page’s version history): nothing is lost without it. They
               go to the trash, where they can be restored.
             </p>
-            <button className="btn btn-sm gc-pair-again" disabled={busy} onClick={() => void tidy()}>
+            <button className="btn btn-sm gc-pair-again" disabled={busy} onClick={tidy}>
               Move {older.length} older {older.length === 1 ? 'copy' : 'copies'} to the trash
             </button>
           </div>
@@ -111,20 +118,74 @@ function SyncCopies() {
         <>
           <p>
             {differ.length} {differ.length === 1 ? 'copy has' : 'copies have'} changes of {differ.length === 1 ? 'its' : 'their'} own: compare each
-            with its page, and delete the one you do not need.
+            with its page and keep one (the replaced copy stays in version history and the trash), or give it its own ID.
           </p>
           <ul className="gc-pair-notes">
             {differ.map((c) => (
-              <li key={c.copy}>
-                <a
-                  href={`#/doc/${encodeURIComponent(c.copy)}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ name: 'doc', path: c.copy });
-                  }}
-                >
-                  {c.title}
-                </a>
+              <li key={c.copy} className="gc-dup-item">
+                <div className="gc-dup-links">
+                  <a
+                    href={`#/doc/${encodeURIComponent(c.copy)}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate({ name: 'doc', path: c.copy });
+                    }}
+                  >
+                    {c.title}
+                  </a>
+                  <span className="muted gc-dup-paths">
+                    {basename(c.copy)} vs{' '}
+                    <a
+                      href={`#/doc/${encodeURIComponent(c.original)}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ name: 'doc', path: c.original });
+                      }}
+                    >
+                      {basename(c.original)}
+                    </a>
+                  </span>
+                </div>
+                <div className="gc-dup-actions">
+                  <button
+                    className="btn btn-sm"
+                    disabled={busy}
+                    onClick={() =>
+                      void runAction(async () => {
+                        await keepOneDuplicate(c.original, c.copy);
+                        toast('Kept original; the duplicate is saved in its version history and trash.', 'success');
+                      })
+                    }
+                  >
+                    Keep original
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    disabled={busy}
+                    onClick={() =>
+                      void runAction(async () => {
+                        await keepOneDuplicate(c.copy, c.original);
+                        toast('Kept this copy; the original is saved in its version history and trash.', 'success');
+                      })
+                    }
+                  >
+                    Keep this copy
+                  </button>
+                  {c.reason === 'duplicate-id' && c.id && (
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void runAction(async () => {
+                          const moved = await renumberDuplicate(c.copy);
+                          toast(`Assigned a new ID (${basename(moved)}). Both pages are kept.`, 'success');
+                        })
+                      }
+                    >
+                      Give new ID
+                    </button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>

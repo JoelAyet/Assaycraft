@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { useDocContext } from '../editor/context';
 import { rememberInsertionPoint } from '../editor/insertion';
+import { NodeInput } from '../editor/NodeInput';
 import { useVaultBlob } from '../editor/useVaultBlob';
 import { uniquePath } from '../fs/ops';
 import { writeClipboard } from '../lib/clipboard';
@@ -198,11 +199,7 @@ function useLinkLookup(page: string) {
 }
 
 /** Compute background-subtracted relative lane densitometry (normalized to the first non-ladder sample lane = 1.00). */
-function computeLaneDensitometry(
-  imgEl: HTMLImageElement | null,
-  strip: ResultStrip,
-  data: ResultData,
-): (number | null)[] | null {
+function computeLaneDensitometry(imgEl: HTMLImageElement | null, strip: ResultStrip, data: ResultData): (number | null)[] | null {
   if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return null;
   const W = Math.min(600, imgEl.naturalWidth);
   const H = Math.min(360, imgEl.naturalHeight);
@@ -284,11 +281,7 @@ function computeLaneDensitometry(
 }
 
 /** Spread right-margin callouts vertically so nearby bands (and an optional top probe label) never overlap. */
-function layoutMarginCallouts(
-  bands: BandMark[],
-  stripHeightPx: number,
-  reserveTop = false,
-): { band: BandMark; yPx: number; targetYPx: number }[] {
+function layoutMarginCallouts(bands: BandMark[], stripHeightPx: number, reserveTop = false): { band: BandMark; yPx: number; targetYPx: number }[] {
   const minGap = 22;
   const topFloor = reserveTop ? 30 : 12;
   const items = bands
@@ -571,12 +564,7 @@ function StripPanel({
         >
           {strip.ladder.length > 0 && <span className="gc-res-unit-tag">{data.unit}</span>}
           {strip.ladder.map((m) => (
-            <div
-              key={m.id}
-              className="gc-res-tick"
-              style={{ top: `${m.y * 100}%` }}
-              onPointerDown={(e) => startLadderDrag(e, m)}
-            >
+            <div key={m.id} className="gc-res-tick" style={{ top: `${m.y * 100}%` }} onPointerDown={(e) => startLadderDrag(e, m)}>
               {editingLadderId === m.id && editable ? (
                 <form
                   className="gc-res-tick-edit"
@@ -713,11 +701,7 @@ function StripPanel({
                         />
                       </label>
                       {hasAdjustments && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => onChangeStrip({ contrast: 0, brightness: 0, invert: false })}
-                        >
+                        <button type="button" className="btn btn-sm" onClick={() => onChangeStrip({ contrast: 0, brightness: 0, invert: false })}>
                           Reset image look
                         </button>
                       )}
@@ -881,17 +865,12 @@ function StripPanel({
                   <div className="gc-res-band-pop" onClick={(e) => e.stopPropagation()}>
                     <div className="gc-res-band-pop-head">
                       <strong>Band label</strong>
-                      <button
-                        type="button"
-                        className="icon-btn icon-btn-sm"
-                        aria-label="Close band editor"
-                        onClick={() => setActiveBandId(null)}
-                      >
+                      <button type="button" className="icon-btn icon-btn-sm" aria-label="Close band editor" onClick={() => setActiveBandId(null)}>
                         <X />
                       </button>
                     </div>
                     <div className="gc-res-band-pop-fields">
-                      <input
+                      <NodeInput
                         className="input"
                         aria-label="Band name or protein"
                         placeholder="Protein / band (e.g. GFP)"
@@ -911,7 +890,7 @@ function StripPanel({
                         }}
                       />
                       <div className="gc-res-band-mw-row">
-                        <input
+                        <NodeInput
                           className="input"
                           aria-label="Band molecular weight or size"
                           placeholder={`Size (e.g. 54 ${data.unit})`}
@@ -998,7 +977,7 @@ function StripPanel({
         {/* RIGHT COLUMN: Inline Probe Label & Publication Band Callouts */}
         <div className="gc-res-callouts">
           {(editable || strip.label.trim()) && (
-            <input
+            <NodeInput
               className={`gc-res-probe-input ${marginCallouts.length > 0 ? 'is-top' : 'is-centered'} ${!strip.label.trim() ? 'is-empty' : ''}`}
               aria-label={`Strip ${stripIndex + 1} probe or antibody label`}
               placeholder={editable ? (data.kind === 'blot' ? 'Probe (e.g. IB: α-GFP)' : 'Gel label…') : ''}
@@ -1057,10 +1036,7 @@ function StripPanel({
 }
 
 /** Export the complete annotated publication figure (headers, conditions, ladder, strips, callouts) as a 2× crisp PNG. */
-async function exportResultPng(
-  data: ResultData,
-  imgMap: Map<string, HTMLImageElement>,
-): Promise<Blob | null> {
+async function exportResultPng(data: ResultData, imgMap: Map<string, HTMLImageElement>): Promise<Blob | null> {
   const loadedStrips = data.strips.filter((s) => s.src && imgMap.get(s.id)?.naturalWidth);
   if (!loadedStrips.length) return null;
 
@@ -1368,9 +1344,7 @@ function LanesDialog({
                           mutate((x) => ({
                             ...x,
                             lanes: x.lanes.map((l) =>
-                              l.id === lane.id
-                                ? { ...l, ref: item.id, name: /^Sample \d+$/.test(l.name) && item.name ? item.name : l.name }
-                                : l,
+                              l.id === lane.id ? { ...l, ref: item.id, name: /^Sample \d+$/.test(l.name) && item.name ? item.name : l.name } : l,
                             ),
                           }))
                         }
@@ -1691,7 +1665,7 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
         {/* ── Calm Single-Row Header Bar (matches /buffer & /plate) ── */}
         <div className="gc-buffer-bar gc-res-bar">
           <ResultGelIcon className="gc-res-icon" />
-          <input
+          <NodeInput
             ref={titleRef}
             className="gc-buffer-name"
             aria-label="Result figure title"
@@ -1799,13 +1773,7 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
           )}
 
           {hasAnyImage && (
-            <button
-              type="button"
-              className="icon-btn icon-btn-sm"
-              aria-label="Export PNG"
-              title="Export annotated PNG figure"
-              onClick={exportPng}
-            >
+            <button type="button" className="icon-btn icon-btn-sm" aria-label="Export PNG" title="Export annotated PNG figure" onClick={exportPng}>
               <Download />
             </button>
           )}
@@ -1830,7 +1798,7 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
                       return (
                         <div key={lane.id} className="gc-res-lane-col" style={{ left: `${xPct}%` } as CSSProperties}>
                           <div className="gc-res-lane-head">
-                            <input
+                            <NodeInput
                               data-lane-idx={i}
                               className={`gc-res-lane-input ${lane.isLadder ? 'is-ladder' : ''}`}
                               aria-label={`Lane ${i + 1} label`}
@@ -1846,22 +1814,13 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
                               onKeyDown={(e) => onLaneKey(e, i)}
                             />
                             {editable && (
-                              <MenuButton
-                                items={() => laneMenu(lane, i)}
-                                className="gc-res-lane-more"
-                                title={`Lane ${i + 1} options`}
-                              >
+                              <MenuButton items={() => laneMenu(lane, i)} className="gc-res-lane-more" title={`Lane ${i + 1} options`}>
                                 <MoreHorizontal />
                               </MenuButton>
                             )}
                           </div>
                           {linked && (
-                            <button
-                              type="button"
-                              className="gc-res-lane-ref"
-                              title={`Open ${linked.label}`}
-                              onClick={() => linked.open()}
-                            >
+                            <button type="button" className="gc-res-lane-ref" title={`Open ${linked.label}`} onClick={() => linked.open()}>
                               {lane.ref}
                             </button>
                           )}
@@ -1935,11 +1894,7 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
                               const next = val === '−' ? '+' : val === '+' ? '' : '−';
                               update((d) => ({
                                 ...d,
-                                lanes: d.lanes.map((l) =>
-                                  l.id === lane.id
-                                    ? { ...l, conditions: { ...(l.conditions ?? {}), [cond]: next } }
-                                    : l,
-                                ),
+                                lanes: d.lanes.map((l) => (l.id === lane.id ? { ...l, conditions: { ...(l.conditions ?? {}), [cond]: next } } : l)),
                               }));
                             }}
                           >
@@ -1984,7 +1939,7 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
             {hasAnyImage && (editable || data.caption) && (
               <div className={`gc-res-grid-row is-caption ${!data.caption ? 'is-empty-caption' : ''}`}>
                 <div />
-                <input
+                <NodeInput
                   className="gc-res-caption"
                   aria-label="Figure legend or loading notes"
                   placeholder={editable ? 'Add figure notes…' : ''}

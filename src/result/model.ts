@@ -153,7 +153,7 @@ export function buildLadderMarks(sizes: number[]): LadderMark[] {
   return clean.map((size, i) => ({
     id: newResultId('m'),
     size,
-    y: clamp01(0.10 + ((hi - logs[i]) / span) * 0.78),
+    y: clamp01(0.1 + ((hi - logs[i]) / span) * 0.78),
   }));
 }
 
@@ -258,7 +258,10 @@ export function normalizeResult(raw: unknown): ResultData {
   const unit: ResultUnit = src.unit === 'bp' || src.unit === 'kb' || src.unit === 'kDa' ? src.unit : kind === 'gel' ? 'kb' : 'kDa';
   const laneAngle: 0 | 45 = src.laneAngle === 45 ? 45 : 0;
   const conditionRows = Array.isArray(src.conditionRows)
-    ? src.conditionRows.map((c) => String(c ?? '').trim()).filter(Boolean).slice(0, 8)
+    ? src.conditionRows
+        .map((c) => String(c ?? '').trim())
+        .filter(Boolean)
+        .slice(0, 8)
     : undefined;
 
   const rawLanes = Array.isArray(src.lanes) ? src.lanes : null;
@@ -315,20 +318,19 @@ export function normalizeResult(raw: unknown): ResultData {
                 .sort((a, b) => a.y - b.y)
             : [];
           const bands: BandMark[] = Array.isArray(s.bands)
-            ? s.bands
-                .map((b, bi) => {
-                  const br = b && typeof b === 'object' ? (b as Record<string, unknown>) : {};
-                  const style: 'margin' | 'inline' = br.style === 'inline' ? 'inline' : 'margin';
-                  const mw = typeof br.mw === 'string' && br.mw.trim() ? br.mw.trim() : undefined;
-                  return {
-                    id: typeof br.id === 'string' && br.id ? br.id : `b${bi + 1}`,
-                    x: clamp01(br.x, 0.5),
-                    y: clamp01(br.y, 0.5),
-                    label: typeof br.label === 'string' ? br.label : '',
-                    ...(mw ? { mw } : {}),
-                    ...(style !== 'margin' ? { style } : {}),
-                  };
-                })
+            ? s.bands.map((b, bi) => {
+                const br = b && typeof b === 'object' ? (b as Record<string, unknown>) : {};
+                const style: 'margin' | 'inline' = br.style === 'inline' ? 'inline' : 'margin';
+                const mw = typeof br.mw === 'string' && br.mw.trim() ? br.mw : undefined;
+                return {
+                  id: typeof br.id === 'string' && br.id ? br.id : `b${bi + 1}`,
+                  x: clamp01(br.x, 0.5),
+                  y: clamp01(br.y, 0.5),
+                  label: typeof br.label === 'string' ? br.label : '',
+                  ...(mw ? { mw } : {}),
+                  ...(style !== 'margin' ? { style } : {}),
+                };
+              })
             : [];
           const contrast = clampRange(s.contrast, -50, 100, 0);
           const brightness = clampRange(s.brightness, -50, 50, 0);
@@ -347,7 +349,7 @@ export function normalizeResult(raw: unknown): ResultData {
         })
       : newResult(kind).strips;
 
-  const caption = typeof src.caption === 'string' && src.caption.trim() ? src.caption.trim() : undefined;
+  const caption = typeof src.caption === 'string' && src.caption.trim() ? src.caption : undefined;
   return {
     title: typeof src.title === 'string' ? src.title : '',
     kind,

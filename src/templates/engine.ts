@@ -71,12 +71,7 @@ const resultOf = (n: JSONContent) => n.attrs?.data as ResultFields | null;
 const resultTexts = (n: JSONContent) => {
   const d = resultOf(n);
   return d
-    ? [
-        d.title,
-        d.caption ?? '',
-        ...d.lanes.map((l) => l.name),
-        ...d.strips.flatMap((s) => [s.label, ...s.bands.map((b) => b.label)]),
-      ].filter(Boolean)
+    ? [d.title, d.caption ?? '', ...d.lanes.map((l) => l.name), ...d.strips.flatMap((s) => [s.label, ...s.bands.map((b) => b.label)])].filter(Boolean)
     : [];
 };
 
@@ -416,7 +411,7 @@ export function builtinValues(ctx: { id: string; title: string; author: string; 
     time,
     datetime: `${date} ${time}`,
     weekday: now.toLocaleDateString(LOCALE, { weekday: 'long' }),
-    id: ctx.id,
+    ...(ctx.id ? { id: ctx.id } : {}),
     title: ctx.title,
     author: ctx.author,
     project: ctx.project,

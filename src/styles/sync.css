@@ -194,3 +194,30 @@
   display: flex;
   margin: 4px auto 0;
 }
+
+.gc-dup-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 0;
+}
+.gc-dup-item + .gc-dup-item {
+  border-top: 1px solid var(--border);
+}
+.gc-dup-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.gc-dup-paths {
+  font-size: 12px;
+}
+.gc-dup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}

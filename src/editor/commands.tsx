@@ -41,6 +41,7 @@ import { newResult } from '../result/model';
 import { insertDateHeading, insertReminder } from './datePrompts';
 import { SEQUENCE_EXTENSIONS } from '../bio/detect';
 import { insertBlocks } from './insertion';
+import { toggleListSelection } from './keys';
 
 export interface InsertHandlers {
   /** Ask for files and attach them at the cursor. */
@@ -143,7 +144,7 @@ export function blockCommands(h: InsertHandlers, opts: { inTemplate: boolean }):
       keywords: 'ul unordered -',
       hint: '-',
       group: 'Basic',
-      run: (e) => e.chain().focus().toggleBulletList().run(),
+      run: (e) => toggleListSelection(e, 'bulletList', { focus: true }),
     },
     {
       id: 'ordered',
@@ -153,7 +154,7 @@ export function blockCommands(h: InsertHandlers, opts: { inTemplate: boolean }):
       keywords: 'ol ordered steps 1.',
       hint: '1.',
       group: 'Basic',
-      run: (e) => e.chain().focus().toggleOrderedList().run(),
+      run: (e) => toggleListSelection(e, 'orderedList', { focus: true }),
     },
     {
       id: 'task',
@@ -163,7 +164,7 @@ export function blockCommands(h: InsertHandlers, opts: { inTemplate: boolean }):
       keywords: 'todo task checkbox [ ]',
       hint: '[]',
       group: 'Basic',
-      run: (e) => e.chain().focus().toggleTaskList().run(),
+      run: (e) => toggleListSelection(e, 'taskList', { focus: true }),
     },
     {
       id: 'quote',

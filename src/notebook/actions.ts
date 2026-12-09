@@ -6,8 +6,20 @@
 import type { JSONContent } from '@tiptap/core';
 import { strFromU8, strToU8, zipSync, unzipSync } from 'fflate';
 import type { Vault } from '../fs/types';
-import { copyFile, moveDir, moveFile, uniquePath, walk } from '../fs/ops';
-import { basename, dirname, extname, isInside, join, relative, sanitizeFileName, setAsciiFileNames, splitPath, stem } from '../lib/path';
+import { copyDir, copyFile, moveDir, moveFile, uniquePath, walk } from '../fs/ops';
+import {
+  basename,
+  dirname,
+  encodeLinkPath,
+  extname,
+  isInside,
+  join,
+  relative,
+  sanitizeFileName,
+  setAsciiFileNames,
+  splitPath,
+  stem,
+} from '../lib/path';
 import { localDate, localIso, timeOfDay } from '../lib/dates';
 import { moveReminder, setReminderDone } from '../reminders/model';
 
@@ -310,6 +322,7 @@ export async function openNotebook(opened: Vault, opts: { seed?: boolean; gen?: 
     // Load the trash and persist the refreshed metadata index in the background so the UI opens immediately.
     void loadTrash();
     persistMetaCache(v, docs, unicodeNames);
+    warnDuplicateIds();
     void startSync(v).catch((err) => console.warn('Could not start syncing with paired devices', err));
     void startFeed(v.id);
     return created;
@@ -506,6 +519,7 @@ function rekeyOpenDoc(from: string, to: string) {
   move(metaDirty);
   move(unsavedBodies);
   if (failedWrites.delete(from)) failedWrites.add(to);
+  if (quietReloads.delete(from)) quietReloads.add(to);
   const retry = retries.get(from);
   if (retry) {
     clearTimeout(retry.timer);
@@ -900,8 +914,23 @@ function uniqueNoteId(title: string): string {
 
 function fileNameFor(meta: { kind: DocKind; id: string; title: string }): string {
   const title = sanitizeFileName(meta.title, 'Untitled');
-  if (meta.kind === 'entry' || meta.kind === 'card' || meta.kind === 'protocol' || meta.kind === 'reference') return `${meta.id} ${title}.md`;
+  if (meta.id && (meta.kind === 'entry' || meta.kind === 'card' || meta.kind === 'protocol' || meta.kind === 'reference'))
+    return `${meta.id} ${title}.md`;
   return `${title}.md`;
+}
+
+/** Rewrite attachment links when an unnumbered entry's folder key changes (rename before start, or on Start when ID is assigned). */
+function rekeyAttachmentLinks(body: string, fromKey: string, toKey: string): string {
+  if (!fromKey || !toKey || fromKey === toKey) return body;
+  const pairs: [string, string][] = [[`${LAYOUT.attachments}/${fromKey}/`, `${LAYOUT.attachments}/${toKey}/`]];
+  const rawFrom = `${LAYOUT.attachments}/${encodeURI(fromKey)}/`;
+  const linkFrom = `${LAYOUT.attachments}/${encodeLinkPath(fromKey)}/`;
+  const linkTo = `${LAYOUT.attachments}/${encodeLinkPath(toKey)}/`;
+  if (rawFrom !== pairs[0][0]) pairs.push([rawFrom, linkTo]);
+  if (linkFrom !== pairs[0][0] && linkFrom !== rawFrom) pairs.push([linkFrom, linkTo]);
+  let out = body;
+  for (const [from, to] of pairs) out = out.split(from).join(to);
+  return out;
 }
 
 // ───────────────────────────── templates ─────────────────────────────
@@ -922,7 +951,7 @@ export const resolveInclude: IncludeResolver = async (ref, name) => {
 export async function materializeTemplate(
   templatePath: string,
   values: Record<string, string> | null,
-  target: { folder: string; id: string; title: string },
+  target: { folder: string; id: string; title: string; attachmentKey?: string },
 ): Promise<JSONContent> {
   const { body } = await readDoc(templatePath);
   const parsed = parseMarkdown(body).toJSON() as JSONContent;
@@ -936,7 +965,7 @@ export async function materializeTemplate(
     };
     filled = fillVariables(expanded, all);
   }
-  const { json, copies } = relocateAssets(resetFlows(filled), target.folder, target.id);
+  const { json, copies } = relocateAssets(resetFlows(filled), target.folder, target.attachmentKey || target.id);
   const v = vault();
   for (const c of copies) {
     try {
@@ -990,9 +1019,17 @@ export interface NewEntryOptions {
   title?: string;
   templatePath?: string;
   values?: Record<string, string>;
+  /** Planned entries: keep the template linked until Start (or Fill template) without expanding variables now. */
+  deferTemplate?: boolean;
+  /** Initial Markdown body (e.g. quick notes added when planning ahead). */
+  body?: string;
   date?: string;
+  /** Multi-day end date (YYYY-MM-DD), e.g. for a planned multi-day experiment. */
+  end?: string;
   /** Start time on `date` (HH:MM), for a planned experiment. */
   time?: string;
+  /** End time (HH:MM), paired with `time`. */
+  endTime?: string;
   status?: string;
   /** Protocols to link, in addition to those of the template. */
   protocols?: string[];
@@ -1005,50 +1042,242 @@ export async function createEntry(opts: NewEntryOptions = {}): Promise<string> {
   const v = vault();
   const { config, docs } = getState();
   const folder = opts.folder && isInside(opts.folder, LAYOUT.projects) ? opts.folder : LAYOUT.projects;
-  const id = nextId(config.idPrefix, config.idDigits);
+  const status = opts.status ?? 'in-progress';
+  const planned = status === 'planned';
+  const id = planned ? '' : nextId(config.idPrefix, config.idDigits);
   const title = opts.title?.trim() || 'Untitled experiment';
-  let body = '';
+  const path = await uniquePath(v, folder, fileNameFor({ kind: 'entry', id, title }));
+  const attachmentKey = id || stem(path);
+  let body = opts.body?.trim() ? opts.body.trimEnd() + '\n' : '';
   let tags: string[] = [];
   let templateName: string | undefined;
   let protocols: string[] = [];
+  let deferredTemplate: string | undefined;
   if (opts.templatePath) {
-    const json = await materializeTemplate(opts.templatePath, opts.values ?? {}, { folder, id, title });
-    body = toMarkdown(json);
     const t = docs[opts.templatePath];
     tags = t?.tags ?? [];
     templateName = t?.title;
     protocols = t?.protocols ?? [];
+    if (opts.deferTemplate) {
+      deferredTemplate = t?.id || opts.templatePath;
+    } else {
+      const json = await materializeTemplate(opts.templatePath, opts.values ?? {}, { folder, id, title, attachmentKey });
+      const tplMd = toMarkdown(json);
+      body = body.trim() ? `${tplMd.replace(/\s*$/, '')}\n\n${body.trim()}\n` : tplMd;
+    }
   }
   for (const pid of new Set(opts.protocols ?? [])) {
     if (!pid) continue;
     if (!protocols.includes(pid)) protocols = [...protocols, pid];
     const p = opts.copyProtocolSteps ? findProtocol(pid) : undefined;
-    if (p) body = (body ? body.replace(/\s*$/, '\n\n') : '') + toMarkdown(await protocolCopy(p.path, { folder, id }));
+    if (p) body = (body ? body.replace(/\s*$/, '\n\n') : '') + toMarkdown(await protocolCopy(p.path, { folder, id: attachmentKey }));
   }
   const now = localIso();
-  const path = await uniquePath(v, folder, fileNameFor({ kind: 'entry', id, title }));
+  const date = opts.date ?? localDate();
+  const time = timeOfDay(opts.time);
   await createDoc(
     path,
     {
       kind: 'entry',
       id,
       title,
-      status: opts.status ?? 'in-progress',
+      status,
       tags,
       author: config.author || undefined,
       created: now,
       modified: now,
-      date: opts.date ?? localDate(),
-      time: timeOfDay(opts.time),
+      date,
+      end: opts.end && opts.end >= date ? opts.end : undefined,
+      time,
+      endTime: time ? timeOfDay(opts.endTime) : undefined,
       template: templateName,
       protocols,
-      extra: {},
+      extra: deferredTemplate ? { deferredTemplate } : {},
     },
     body,
   );
-  reserved.delete(id);
+  if (id) reserved.delete(id);
   if (opts.open !== false) navigate({ name: 'doc', path });
   return path;
+}
+
+/** Find the template referenced by a planned entry (either deferredTemplate ID/path or template title/ID). */
+export function findEntryTemplate(meta: Pick<DocMeta, 'template' | 'extra'>): DocMeta | undefined {
+  const templates = Object.values(getState().docs).filter((d) => d.kind === 'template');
+  const deferred = typeof meta.extra?.deferredTemplate === 'string' ? meta.extra.deferredTemplate : '';
+  if (deferred) {
+    const exact = templates.find((t) => t.id === deferred || t.path === deferred);
+    if (exact) return exact;
+  }
+  if (meta.template) return templates.find((t) => t.title === meta.template || t.id === meta.template);
+  return undefined;
+}
+
+/** Expand an attached/deferred template on a planned entry while keeping pre-existing planning notes and attachment keys. */
+export async function fillPlannedTemplate(stalePath: string, opts: { values?: Record<string, string>; title?: string } = {}): Promise<string> {
+  const path = currentPath(stalePath);
+  await flushWrite(path);
+  const cur = getState().docs[path];
+  if (!cur || cur.kind !== 'entry') return path;
+  const tpl = findEntryTemplate(cur);
+  const { config } = getState();
+  const { body: existingBody } = await readDoc(path);
+  const nextTitle = opts.title?.trim() || cur.title;
+  const attachmentKey = cur.id || stem(path);
+  let nextBody = existingBody;
+  if (cur.extra?.deferredTemplate && tpl) {
+    const json = await materializeTemplate(tpl.path, opts.values ?? {}, {
+      folder: dirname(path),
+      id: cur.id,
+      title: nextTitle,
+      attachmentKey,
+    });
+    const tplMd = toMarkdown(json);
+    nextBody = existingBody.trim() ? `${tplMd.replace(/\s*$/, '')}\n\n## Planning notes\n\n${existingBody.trim()}\n` : tplMd;
+  } else if (existingBody.includes('{{')) {
+    const allVars = {
+      ...builtinValues({ id: cur.id, title: nextTitle, author: config.author, project: projectOf(path) }),
+      ...(opts.values ?? {}),
+    };
+    nextBody = toMarkdown(fillVariables(parseMarkdown(existingBody).toJSON() as JSONContent, allVars));
+  } else if (!tpl) {
+    return path;
+  }
+  const extra = { ...cur.extra };
+  delete extra.deferredTemplate;
+  const updated: DocMeta = {
+    ...cur,
+    title: nextTitle,
+    modified: localIso(),
+    tags: cur.tags.length ? cur.tags : (tpl?.tags ?? []),
+    protocols: cur.protocols?.length ? cur.protocols : (tpl?.protocols ?? []),
+    extra,
+  };
+  setState((s) => ({ docs: { ...s.docs, [path]: updated } }));
+  markMetaDirty(path);
+  await runWrite(path, nextBody);
+  lastBodies.set(path, nextBody);
+  const finalPath = await syncFileName(path);
+  quietReloads.add(finalPath);
+  externalListeners.get(finalPath)?.();
+  return finalPath;
+}
+
+/**
+ * Start a planned experiment: assign the next experiment ID (if unnumbered), move any pre-bench
+ * attachments & version history under the ID, expand or fill template variables including {{id}},
+ * rename the file to "<ID> <title>.md", and switch status to in-progress (or `opts.status`).
+ */
+export async function startEntry(
+  stalePath: string,
+  opts: { status?: string; values?: Record<string, string>; title?: string; open?: boolean } = {},
+): Promise<string> {
+  let path = currentPath(stalePath);
+  await flushWrite(path);
+  const cur = getState().docs[path];
+  if (!cur || cur.kind !== 'entry') throw new Error('That page is not an experiment entry');
+  const v = vault();
+  const { config } = getState();
+  const nextStatus = opts.status && opts.status !== 'planned' ? opts.status : 'in-progress';
+  const nextTitle = opts.title?.trim() || cur.title;
+  const today = localDate();
+  const nextEnd = cur.end && cur.end >= today ? cur.end : undefined;
+
+  if (cur.id) {
+    let bodyChanged = false;
+    if (cur.extra?.deferredTemplate || opts.values) {
+      const next = await fillPlannedTemplate(path, { values: opts.values, title: nextTitle });
+      if (next !== path) path = next;
+      bodyChanged = true;
+    }
+    const { body } = await readDoc(path);
+    if (body.includes('{{')) {
+      const filled = toMarkdown(
+        fillVariables(parseMarkdown(body).toJSON() as JSONContent, {
+          ...builtinValues({ id: cur.id, title: nextTitle, author: config.author, project: projectOf(path) }),
+          ...(opts.values ?? {}),
+        }),
+      );
+      await runWrite(path, filled);
+      lastBodies.set(path, filled);
+      bodyChanged = true;
+    }
+    patchMeta(path, { status: nextStatus, title: nextTitle, date: today, end: nextEnd }, 0);
+    await flushWrite(path);
+    path = await syncFileName(path);
+    if (bodyChanged) {
+      quietReloads.add(path);
+      externalListeners.get(path)?.();
+    }
+    if (opts.open) navigate({ name: 'doc', path });
+    return path;
+  }
+
+  const id = nextId(config.idPrefix, config.idDigits);
+  try {
+    const folder = dirname(path);
+    const oldStem = stem(path);
+    const { body: existingBody } = await readDoc(path);
+    const tpl = findEntryTemplate(cur);
+    let nextBody = rekeyAttachmentLinks(existingBody, oldStem, id);
+    if (cur.extra?.deferredTemplate && tpl) {
+      const json = await materializeTemplate(tpl.path, opts.values ?? {}, {
+        folder,
+        id,
+        title: nextTitle,
+        attachmentKey: id,
+      });
+      const tplMd = toMarkdown(json);
+      nextBody = nextBody.trim() ? `${tplMd.replace(/\s*$/, '')}\n\n## Planning notes\n\n${nextBody.trim()}\n` : tplMd;
+    } else if (nextBody.includes('{{')) {
+      const allVars = {
+        ...builtinValues({ id, title: nextTitle, author: config.author, project: projectOf(path) }),
+        ...(opts.values ?? {}),
+      };
+      nextBody = toMarkdown(fillVariables(parseMarkdown(nextBody).toJSON() as JSONContent, allVars));
+    }
+    const oldAtt = join(folder, LAYOUT.attachments, oldStem);
+    const newAtt = join(folder, LAYOUT.attachments, id);
+    if (await v.exists(oldAtt)) {
+      if (await v.exists(newAtt)) {
+        for (const f of await walk(v, oldAtt)) {
+          if (f.kind !== 'file') continue;
+          const rel = f.path.slice(oldAtt.length + 1);
+          const dst = join(newAtt, rel);
+          if (!(await v.exists(dst))) await copyFile(v, f.path, dst);
+        }
+        await v.remove(oldAtt);
+      } else {
+        await moveDir(v, oldAtt, newAtt);
+      }
+    }
+    await moveHistory(v, { path }, { id, path }).catch(() => undefined);
+    const nextExtra = { ...cur.extra };
+    delete nextExtra.deferredTemplate;
+    const updated: DocMeta = {
+      ...cur,
+      id,
+      title: nextTitle,
+      status: nextStatus,
+      date: today,
+      end: nextEnd,
+      tags: cur.tags.length ? cur.tags : (tpl?.tags ?? []),
+      protocols: cur.protocols?.length ? cur.protocols : (tpl?.protocols ?? []),
+      extra: nextExtra,
+      modified: localIso(),
+    };
+    setState((s) => ({ docs: { ...s.docs, [path]: updated } }));
+    markMetaDirty(path);
+    await runWrite(path, nextBody);
+    lastBodies.set(path, nextBody);
+    const finalPath = await syncFileName(path);
+    quietReloads.add(finalPath);
+    externalListeners.get(finalPath)?.();
+    if (opts.open) navigate({ name: 'doc', path: finalPath });
+    return finalPath;
+  } finally {
+    reserved.delete(id);
+  }
 }
 
 /** Copy an entry or a protocol (with its files) under a new id. */
@@ -1085,16 +1314,17 @@ export async function duplicateDoc(path: string): Promise<string> {
 
 /**
  * A failed experiment, to do again: a copy of it (its methods, protocols and files), planned for
- * today, that starts by saying which experiment it repeats.
+ * today, that starts by saying which experiment it repeats. Stays unnumbered until started.
  */
 export async function repeatEntry(path: string): Promise<string> {
   await flushWrite(path);
   const { meta, body } = await readDoc(path);
   const v = vault();
-  const { config } = getState();
   const folder = dirname(path);
-  const id = nextId(config.idPrefix, config.idDigits);
-  const relocated = await relocateContent(parseMarkdown(body).toJSON() as JSONContent, folder, { folder, id });
+  const id = '';
+  const title = /\(repeat\)$/.test(meta.title) ? meta.title : `${meta.title} (repeat)`;
+  const newPath = await uniquePath(v, folder, fileNameFor({ kind: 'entry', id, title }));
+  const relocated = await relocateContent(parseMarkdown(body).toJSON() as JSONContent, folder, { folder, id: stem(newPath) });
   const name = [meta.id, meta.title].filter(Boolean).join(' ');
   const intro: JSONContent = {
     type: 'paragraph',
@@ -1105,9 +1335,7 @@ export async function repeatEntry(path: string): Promise<string> {
     ],
   };
   const json: JSONContent = { ...relocated, content: [intro, ...(relocated.content ?? [])] };
-  const title = /\(repeat\)$/.test(meta.title) ? meta.title : `${meta.title} (repeat)`;
   const now = localIso();
-  const newPath = await uniquePath(v, folder, fileNameFor({ kind: 'entry', id, title }));
   await createDoc(
     newPath,
     {
@@ -1125,7 +1353,6 @@ export async function repeatEntry(path: string): Promise<string> {
     },
     toMarkdown(json),
   );
-  reserved.delete(id);
   return newPath;
 }
 
@@ -1725,13 +1952,29 @@ export function syncFileName(path: string): Promise<string> {
     // itself via exists() and appends " (2)". Check exact directory listing instead.
     const sameFold = basename(p).toLowerCase() === wanted.toLowerCase();
     const target =
-      sameFold && !(await v.list(dirname(p))).some((e) => e.name === wanted)
-        ? join(dirname(p), wanted)
-        : await uniquePath(v, dirname(p), wanted);
+      sameFold && !(await v.list(dirname(p))).some((e) => e.name === wanted) ? join(dirname(p), wanted) : await uniquePath(v, dirname(p), wanted);
     if (target === p) return p;
+    const oldAtt = attachmentsDir(p, meta.id);
+    const oldKey = stem(p);
     await serialized(p, () => moveFile(v, p, target));
     renamedTo.set(p, target);
     replaceDocPath(p, target);
+    if (!meta.id && oldKey !== stem(target) && (await v.exists(oldAtt))) {
+      const nextKey = stem(target);
+      const nextAtt = attachmentsDir(target, '');
+      if (await v.exists(nextAtt)) {
+        for (const f of await walk(v, oldAtt)) {
+          if (f.kind !== 'file') continue;
+          const rel = f.path.slice(oldAtt.length + 1);
+          const dst = join(nextAtt, rel);
+          if (!(await v.exists(dst))) await copyFile(v, f.path, dst);
+        }
+        await v.remove(oldAtt);
+      } else {
+        await moveDir(v, oldAtt, nextAtt);
+      }
+      await rewriteBody(target, (b) => rekeyAttachmentLinks(b, oldKey, nextKey), 'The page disappeared').catch(() => undefined);
+    }
     return target;
   };
   const next = renameQueue.then(run, run);
@@ -1747,7 +1990,12 @@ export async function moveDoc(path: string, folder: string): Promise<string> {
   const target = await uniquePath(v, folder, basename(path));
   await serialized(path, () => moveFile(v, path, target));
   const att = attachmentsDir(path, meta.id);
-  if (await v.exists(att)) await moveDir(v, att, attachmentsDir(target, meta.id));
+  const sharedAtt = Object.values(getState().docs).some((d) => d.path !== path && attachmentsDir(d.path, d.id) === att);
+  if (await v.exists(att)) {
+    const dest = attachmentsDir(target, meta.id);
+    if (sharedAtt) await copyDir(v, att, dest);
+    else await moveDir(v, att, dest);
+  }
   replaceDocPath(path, target);
   toast(`Moved to ${folder.split('/').slice(1).join(' / ') || 'Projects'}`, 'success');
   return target;
@@ -1769,9 +2017,10 @@ export async function trashDoc(path: string, opts: { quiet?: boolean } = {}) {
   let name = `${stamp} ${basename(path)}`;
   for (let n = 2; await v.exists(join(TRASH_DIR, name)); n++) name = `${stamp} ${n} ${basename(path)}`;
   const att = attachmentsDir(path, meta.id);
+  const sharedAtt = Object.values(getState().docs).some((d) => d.path !== path && attachmentsDir(d.path, d.id) === att);
   const attBase = `${meta.id || stem(path)} attachments`;
   let attName = `${stamp} ${attBase}`;
-  const hadAtt = await v.exists(att);
+  const hadAtt = !sharedAtt && (await v.exists(att));
   if (hadAtt) for (let n = 2; await v.exists(join(TRASH_DIR, attName)); n++) attName = `${stamp} ${n} ${attBase}`;
   // Where it came from is noted first, so the trash never lists it without knowing.
   const record: TrashRecord = {
@@ -2293,7 +2542,8 @@ const listed = (items: string[]) => (items.length < 2 ? items.join('') : `${item
 function warnDuplicateIds() {
   const byId = new Map<string, DocMeta[]>();
   for (const d of Object.values(getState().docs))
-    if (d.id && (d.kind === 'entry' || d.kind === 'protocol' || d.kind === 'card')) byId.set(d.id, [...(byId.get(d.id) ?? []), d]);
+    if (d.id && (d.kind === 'entry' || d.kind === 'protocol' || d.kind === 'card' || d.kind === 'reference'))
+      byId.set(d.id, [...(byId.get(d.id) ?? []), d]);
   for (const [id, docs] of byId) {
     const key =
       id +
@@ -2307,7 +2557,7 @@ function warnDuplicateIds() {
     toast(
       `${id} is now the ID of ${docs.length} pages, made on different devices while they were apart: ${listed(docs.map((d) => `“${d.title}”`))}. ${docs.length === 2 ? 'Both are' : 'All are'} kept.`,
       'info',
-      undefined,
+      { label: 'Review', run: () => navigate({ name: 'phone' }) },
       { sticky: true },
     );
   }
@@ -2316,30 +2566,91 @@ function warnDuplicateIds() {
 /** Whether this version of a page (a fingerprint of its file) is in its version history here. */
 async function inHistory(path: string, h: string): Promise<boolean> {
   const v = getState().vault;
+  if (!v) return false;
   const meta = getState().docs[path];
-  if (!v || !meta) return false;
-  const history = await readHistory(v, historyPathFor(meta));
+  const history = await readHistory(v, historyPathFor(meta ?? { path })).catch(() => null);
   if (!history) return false;
   const enc = new TextEncoder();
   for (const text of versionTexts(history)) if ((await fingerprint(enc.encode(text))) === h) return true;
   return false;
 }
 
+/**
+ * Whether this version `h` of `path` is already known on this device: in `path`'s version history,
+ * in Trash, or belonging to a doc with the same ID that was renamed or moved on this device.
+ */
+export async function hadVersionOrMoved(path: string, h: string): Promise<boolean> {
+  if (await inHistory(path, h)) return true;
+  const v = getState().vault;
+  if (!v) return false;
+  const { docs, trash } = getState();
+  for (const t of trash) {
+    if (t.from !== path) continue;
+    const trashedPath = join(TRASH_DIR, t.name);
+    if ((await v.exists(trashedPath)) && (await fileHash(v, trashedPath).catch(() => '')) === h) return true;
+    if (t.id) {
+      const th = await readHistory(v, historyPathFor({ id: t.id, path: t.from })).catch(() => null);
+      if (th) {
+        const enc = new TextEncoder();
+        for (const text of versionTexts(th)) if ((await fingerprint(enc.encode(text))) === h) return true;
+      }
+    }
+  }
+  const idMatch = /^([A-Z]{1,6}-\d+)\s+/.exec(basename(path));
+  if (idMatch) {
+    const id = idMatch[1];
+    for (const d of Object.values(docs)) {
+      if (d.id !== id) continue;
+      if ((await fileHash(v, d.path).catch(() => '')) === h || (await inHistory(d.path, h))) return true;
+    }
+  }
+  return false;
+}
+
 /** "Gel (from iPhone).md", "Gel (from iPhone 2).md": a copy kept when both devices had changed "Gel.md". */
 const SYNC_COPY = /^(.+) \(from [^()/]+\)(\.[^./ ]+)?$/;
+/** "Western blot (2).md": a numbered duplicate file (e.g. from OS/sync collision). */
+const NUMBERED_COPY = /^(.+) \((\d+)\)\.md$/;
 
 export interface SyncCopy {
   copy: string;
   original: string;
   title: string;
+  id?: string;
+  reason?: 'sync-copy' | 'duplicate-id' | 'numbered-copy';
 }
 
 const fileHash = async (v: Vault, path: string) => fingerprint(new Uint8Array(await (await v.readBlob(path)).arrayBuffer()));
 
+async function isDuplicateEquivalent(v: Vault, copy: string, original: string, docs: Record<string, DocMeta>): Promise<boolean> {
+  try {
+    const h = await fileHash(v, copy);
+    if ((await fileHash(v, original)) === h || (await inHistory(original, h))) return true;
+    if (copy.endsWith('.md') && original.endsWith('.md')) {
+      const a = splitFrontMatter(await v.readText(copy));
+      const b = splitFrontMatter(await v.readText(original));
+      if (a.body.trim() !== b.body.trim()) return false;
+      const mc = docs[copy];
+      const mo = docs[original];
+      if (!mc || !mo) return a.body.trim() === b.body.trim();
+      const extraResult = (mc.result ?? '').trim();
+      if (extraResult && extraResult !== (mo.result ?? '').trim()) return false;
+      const oTags = new Set(mo.tags);
+      if (mc.tags.some((t) => !oTags.has(t))) return false;
+      const oProt = new Set(mo.protocols ?? []);
+      if ((mc.protocols ?? []).some((p) => !oProt.has(p))) return false;
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The copies kept when both devices had changed a file, beside their originals. `older`: the copy
- * is the same as the original, or a version the original had before (in its version history): the
- * other device just had an older one, and the copy can go. `differ`: changes of their own, to compare.
+ * Duplicate files left behind by syncing: "(from ...)" copies beside their originals, pages sharing
+ * the same ID, and numbered "(2).md" copies without an ID. `older`: exact match, version-history
+ * ancestor, or identical notes without extra fields; `differ`: changes of their own, to review lossless.
  */
 export async function findSyncCopies(): Promise<{ older: SyncCopy[]; differ: SyncCopy[] }> {
   const v = vault();
@@ -2356,40 +2667,201 @@ export async function findSyncCopies(): Promise<{ older: SyncCopy[]; differ: Syn
   const docs = getState().docs;
   const older: SyncCopy[] = [];
   const differ: SyncCopy[] = [];
+  const seenCopies = new Set<string>();
+
   for (const copy of files) {
     const m = SYNC_COPY.exec(basename(copy));
     if (!m) continue;
     const original = join(dirname(copy), m[1] + (m[2] ?? ''));
     if (!have.has(original)) continue;
-    const item = { copy, original, title: docs[copy]?.title ?? basename(copy) };
-    try {
-      const h = await fileHash(v, copy);
-      ((await fileHash(v, original)) === h || (await inHistory(original, h)) ? older : differ).push(item);
-    } catch {
-      differ.push(item);
+    seenCopies.add(copy);
+    const item: SyncCopy = {
+      copy,
+      original,
+      title: docs[copy]?.title ?? basename(copy),
+      id: docs[copy]?.id || undefined,
+      reason: 'sync-copy',
+    };
+    ((await isDuplicateEquivalent(v, copy, original, docs)) ? older : differ).push(item);
+  }
+
+  const byId = new Map<string, DocMeta[]>();
+  for (const d of Object.values(docs)) {
+    if (d.id && (d.kind === 'entry' || d.kind === 'protocol' || d.kind === 'card' || d.kind === 'reference')) {
+      byId.set(d.id, [...(byId.get(d.id) ?? []), d]);
     }
   }
+  const isCopyName = (p: string) => SYNC_COPY.test(basename(p)) || NUMBERED_COPY.test(basename(p));
+  for (const [id, group] of byId) {
+    if (group.length < 2) continue;
+    const sorted = [...group].sort(
+      (a, b) =>
+        Number(isCopyName(a.path)) - Number(isCopyName(b.path)) ||
+        (b.modified ?? '').localeCompare(a.modified ?? '') ||
+        (b.mtime ?? 0) - (a.mtime ?? 0) ||
+        a.path.localeCompare(b.path),
+    );
+    const original = sorted[0];
+    for (const other of sorted.slice(1)) {
+      if (seenCopies.has(other.path)) continue;
+      seenCopies.add(other.path);
+      const item: SyncCopy = { copy: other.path, original: original.path, title: other.title || basename(other.path), id, reason: 'duplicate-id' };
+      ((await isDuplicateEquivalent(v, other.path, original.path, docs)) ? older : differ).push(item);
+    }
+  }
+
+  for (const copy of files) {
+    if (seenCopies.has(copy)) continue;
+    const m = NUMBERED_COPY.exec(basename(copy));
+    if (!m || docs[copy]?.id) continue;
+    const original = join(dirname(copy), `${m[1]}.md`);
+    if (!have.has(original)) continue;
+    seenCopies.add(copy);
+    const item: SyncCopy = { copy, original, title: docs[copy]?.title ?? basename(copy), reason: 'numbered-copy' };
+    ((await isDuplicateEquivalent(v, copy, original, docs)) ? older : differ).push(item);
+  }
+
   return { older, differ };
 }
 
-/** Move copies to the trash: each file alone (a copy shares its original's ID, and so its attachments folder). */
+/** Merge any attachment files from `fromAtt` into `toAtt` without overwriting existing files. */
+async function mergeAttachments(v: Vault, fromAtt: string, toAtt: string): Promise<void> {
+  if (fromAtt === toAtt || !(await v.exists(fromAtt))) return;
+  for (const entry of await walk(v, fromAtt)) {
+    if (entry.kind !== 'file') continue;
+    const rel = entry.path.slice(fromAtt.length + 1);
+    const dest = join(toAtt, rel);
+    if (!(await v.exists(dest))) await copyFile(v, entry.path, dest);
+  }
+}
+
+/** Move copies to the trash: each copy is also saved into its original's version history first, and shared attachments stay untouched. */
 export async function trashSyncCopies(copies: SyncCopy[]): Promise<number> {
   const v = vault();
+  const docs = getState().docs;
   let moved = 0;
-  for (const { copy } of copies) {
+  for (const { copy, original } of copies) {
     if (!(await v.exists(copy))) continue;
-    const meta = getState().docs[copy];
-    let name = `${trashStamp()} ${basename(copy)}`;
-    for (let n = 2; await v.exists(join(TRASH_DIR, name)); n++) name = `${trashStamp()} ${n} ${basename(copy)}`;
+    const meta = docs[copy];
+    if (copy.endsWith('.md') && original && (await v.exists(original))) {
+      try {
+        const copyText = await v.readText(copy);
+        await recordVersion(v, docs[original] ?? { path: original }, copyText, Date.now(), {
+          keep: true,
+          label: `Duplicate copy (${basename(copy)})`,
+        });
+      } catch (err) {
+        console.warn('Could not save duplicate copy in history', copy, err);
+      }
+    }
+    const stamp = trashStamp();
+    let name = `${stamp} ${basename(copy)}`;
+    for (let n = 2; await v.exists(join(TRASH_DIR, name)); n++) name = `${stamp} ${n} ${basename(copy)}`;
+    const copyAtt = meta ? attachmentsDir(copy, meta.id) : '';
+    const origAtt = meta && original ? attachmentsDir(original, docs[original]?.id ?? '') : '';
+    const sharedAtt =
+      !copyAtt ||
+      copyAtt === origAtt ||
+      Object.values(getState().docs).some(
+        (d) => d.path !== copy && !copies.some((c) => c.copy === d.path) && attachmentsDir(d.path, d.id) === copyAtt,
+      );
+    let attachments: { name: string; from: string } | undefined;
+    if (copyAtt && origAtt && copyAtt !== origAtt && (await v.exists(copyAtt))) {
+      await mergeAttachments(v, copyAtt, origAtt).catch(() => undefined);
+    }
+    if (!sharedAtt && (await v.exists(copyAtt))) {
+      const attBase = `${meta?.id || stem(copy)} attachments`;
+      let attName = `${stamp} ${attBase}`;
+      for (let n = 2; await v.exists(join(TRASH_DIR, attName)); n++) attName = `${stamp} ${n} ${attBase}`;
+      attachments = { name: attName, from: copyAtt };
+    }
     await updateTrashIndex((items) => [
       ...items,
-      { name, kind: 'doc', from: copy, title: meta?.title ?? basename(copy), docKind: meta?.kind, deleted: localIso() } satisfies TrashRecord,
+      {
+        name,
+        kind: 'doc',
+        from: copy,
+        title: meta?.title ?? basename(copy),
+        docKind: meta?.kind,
+        deleted: localIso(),
+        ...(attachments ? { attachments } : {}),
+      } satisfies TrashRecord,
     ]);
     await serialized(copy, () => moveFile(v, copy, join(TRASH_DIR, name)));
+    if (attachments) await moveDir(v, copyAtt, join(TRASH_DIR, attachments.name));
     moved++;
   }
   await rescan();
   return moved;
+}
+
+/**
+ * Lossless duplicate cleanup: keep `keepPath`, preserve `discardPath`'s full text in `keepPath`'s
+ * version history, merge any separate attachments, and move `discardPath` to the trash.
+ */
+export async function keepOneDuplicate(keepStalePath: string, discardStalePath: string): Promise<void> {
+  const keepPath = currentPath(keepStalePath);
+  const discardPath = currentPath(discardStalePath);
+  if (keepPath === discardPath) return;
+  await flushWrite(keepPath);
+  await flushWrite(discardPath);
+  const v = vault();
+  const docs = getState().docs;
+  const keepMeta = docs[keepPath];
+  const discardMeta = docs[discardPath];
+  if (keepMeta && discardMeta) {
+    const keepKey = keepMeta.id || stem(keepPath);
+    const discardKey = discardMeta.id || stem(discardPath);
+    const keepAtt = attachmentsDir(keepPath, keepMeta.id);
+    const discardAtt = attachmentsDir(discardPath, discardMeta.id);
+    if (keepAtt !== discardAtt && (await v.exists(discardAtt))) {
+      await mergeAttachments(v, discardAtt, keepAtt);
+    }
+    if (discardKey !== keepKey && (await v.exists(keepAtt))) {
+      // Rewrite links in keepPath if its own text referenced discard's attachment folder key.
+      await rewriteBody(keepPath, (b) => rekeyAttachmentLinks(b, discardKey, keepKey), 'The page disappeared').catch(() => undefined);
+    }
+  }
+  await trashSyncCopies([{ copy: discardPath, original: keepPath, title: discardMeta?.title ?? basename(discardPath) }]);
+}
+
+/**
+ * Keep both diverging pages that accidentally share an ID by giving `stalePath` its own fresh ID,
+ * copying any attachments it references under the new ID, and renaming the file cleanly.
+ */
+export async function renumberDuplicate(stalePath: string): Promise<string> {
+  const path = currentPath(stalePath);
+  await flushWrite(path);
+  const cur = getState().docs[path];
+  if (!cur) return path;
+  const v = vault();
+  const { config } = getState();
+  const oldId = cur.id;
+  const newId =
+    cur.kind === 'protocol'
+      ? nextId(config.protocolPrefix || 'P-', 4)
+      : cur.kind === 'card'
+        ? nextId(config.cardPrefix, 4)
+        : nextId(config.idPrefix, config.idDigits);
+  try {
+    const { body } = await readDoc(path);
+    const folder = dirname(path);
+    const oldKey = oldId || stem(path);
+    const nextBody = rekeyAttachmentLinks(body, oldKey, newId);
+    const oldAtt = attachmentsDir(path, oldId);
+    const newAtt = join(folder, LAYOUT.attachments, newId);
+    if (await v.exists(oldAtt)) await mergeAttachments(v, oldAtt, newAtt);
+    const updated: DocMeta = { ...cur, id: newId, modified: localIso() };
+    setState((s) => ({ docs: { ...s.docs, [path]: updated } }));
+    markMetaDirty(path);
+    await runWrite(path, nextBody);
+    lastBodies.set(path, nextBody);
+    quietReloads.add(path);
+    externalListeners.get(path)?.();
+    return await syncFileName(path);
+  } finally {
+    reserved.delete(newId);
+  }
 }
 
 const conflicts: { path: string; copy: string }[] = [];
@@ -2454,7 +2926,7 @@ setSyncHooks({
         );
     }, 800);
   },
-  hadVersion: (path, h) => inHistory(path, h),
+  hadVersion: (path, h) => hadVersionOrMoved(path, h),
   applied: remoteChanged,
   conflict: (path, copy, from) => {
     // One message for all the pages of one comparison, not one each.

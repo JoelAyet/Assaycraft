@@ -3606,7 +3606,9 @@ button.gc-save:hover {
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    transform 0.15s ease;
 }
 .gc-welcome-whatsnew:hover {
   border-color: var(--accent);
@@ -3640,7 +3642,9 @@ button.gc-save:hover {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
 }
 .gc-whatsnew-tab:hover {
   border-color: var(--border-strong);
@@ -3757,4 +3761,38 @@ button.gc-save:hover {
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--text-2);
+}
+
+/* Planned experiments awaiting Start */
+.id-chip.is-planned {
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  border: 1px dashed var(--border-strong);
+  font-family: var(--sans);
+  font-weight: 560;
+  letter-spacing: 0;
+}
+.gc-list-action-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.gc-list-action-row > .gc-list-row {
+  flex: 1;
+  min-width: 0;
+}
+.gc-list-action-row.is-ready {
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.gc-start-chip {
+  flex: none;
+  white-space: nowrap;
+}
+.gc-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
 }

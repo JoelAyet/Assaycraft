@@ -23,6 +23,7 @@ async function newNote(page: Page, title: string) {
 
 test('blocks selected with the mouse are copied whole, and paste back as blocks', async ({ page, context }) => {
   const errors = trackErrors(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openFolderNotebook(page);
   await newNote(page, 'Copying blocks');
@@ -33,10 +34,9 @@ test('blocks selected with the mouse are copied whole, and paste back as blocks'
   const ps = page.locator('.ProseMirror > p');
   const a = (await ps.nth(0).boundingBox())!;
   const b = (await ps.nth(1).boundingBox())!;
-  await page.mouse.move(a.x + 10, a.y + a.height / 2);
+  await page.mouse.move(a.x - 30, a.y + 4);
   await page.mouse.down();
-  await page.mouse.move(a.x + 20, a.y + a.height / 2, { steps: 2 });
-  await page.mouse.move(b.x + 10, b.y + b.height / 2, { steps: 6 });
+  await page.mouse.move(b.x + 40, b.y + b.height - 2, { steps: 6 });
   await page.mouse.up();
   await expect(page.locator('.gc-block-selected')).toHaveCount(2);
   // Ctrl (pressed first) does not end the selection, so Ctrl+C copies the blocks.

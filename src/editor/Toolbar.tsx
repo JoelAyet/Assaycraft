@@ -27,7 +27,9 @@ import {
 } from 'lucide-react';
 import { Popover, usePopover, MenuList, type MenuItemSpec } from '../ui/overlay';
 import { blockCommands, insertTable, type InsertHandlers } from './commands';
+import { expandBlockSelection } from './blockSelect';
 import { syncSelection } from './insertion';
+import { toggleListSelection } from './keys';
 import { SEQUENCE_EXTENSIONS } from '../bio/detect';
 import { tip } from '../ui/Tooltip';
 import { isRelativeFileLink, safeDecode } from '../lib/path';
@@ -364,8 +366,11 @@ export const Toolbar = memo(function Toolbar({ editor, handlers, inTemplate }: {
       role="toolbar"
       aria-label="Formatting"
       ref={scrollRef}
-      // A button acts on the text selected just before (with Shift+arrows), even if the editor has not read it yet.
-      onMouseDownCapture={() => syncSelection(editor.view)}
+      // A button acts on the text selected just before (with Shift+arrows) or marquee-selected blocks.
+      onMouseDownCapture={() => {
+        syncSelection(editor.view);
+        expandBlockSelection(editor.view);
+      }}
     >
       <select
         className="gc-block-select"
@@ -400,9 +405,13 @@ export const Toolbar = memo(function Toolbar({ editor, handlers, inTemplate }: {
       {btn(s.code, ['Inline code', 'Monospace text, for sequences and commands', 'Mod+E'], <Code />, () => c().toggleCode().run(), true)}
       <LinkButton editor={editor} active={s.link} />
       <span className="gc-tb-sep" />
-      {btn(s.bullet, ['Bulleted list', undefined, 'Mod+Shift+8'], <List />, () => c().toggleBulletList().run())}
-      {btn(s.ordered, ['Numbered list', 'For steps', 'Mod+Shift+7'], <ListOrdered />, () => c().toggleOrderedList().run())}
-      {btn(s.task, ['Checklist', 'Boxes to check off as you go', 'Mod+Shift+9'], <CheckSquare />, () => c().toggleTaskList().run())}
+      {btn(s.bullet, ['Bulleted list', undefined, 'Mod+Shift+8'], <List />, () => toggleListSelection(editor, 'bulletList', { focus: true }))}
+      {btn(s.ordered, ['Numbered list', 'For steps', 'Mod+Shift+7'], <ListOrdered />, () =>
+        toggleListSelection(editor, 'orderedList', { focus: true }),
+      )}
+      {btn(s.task, ['Checklist', 'Boxes to check off as you go', 'Mod+Shift+9'], <CheckSquare />, () =>
+        toggleListSelection(editor, 'taskList', { focus: true }),
+      )}
       {btn(s.quote, ['Quote', 'Set text apart, e.g. a note or a warning', 'Mod+Shift+B'], <Quote />, () => c().toggleBlockquote().run(), true)}
       <span className="gc-tb-sep" />
       <button

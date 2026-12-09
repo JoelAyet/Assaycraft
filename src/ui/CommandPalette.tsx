@@ -4,6 +4,7 @@ import {
   BookMarked,
   BookOpen,
   CalendarDays,
+  CalendarPlus,
   CheckSquare,
   FilePlus2,
   FileText,
@@ -30,6 +31,7 @@ import { startTour } from './Tour';
 import { openWhatsNew } from './WhatsNew';
 import { createCard, createNote } from '../notebook/actions';
 import { openNewEntryDialog } from './NewEntryDialog';
+import { openPlanDialog } from './PlanEntryDialog';
 import { openNewProtocolDialog, pickAndImportPdfs } from './protocols';
 import { dirname } from '../lib/path';
 import { refFromMeta, shortCitation } from '../literature/model';
@@ -106,6 +108,13 @@ function Palette({ close }: { close: () => void }) {
   const actions: Result[] = useMemo(
     () => [
       { key: 'a:new', icon: <FilePlus2 />, title: 'New entry', sub: 'Blank or from a template', run: () => openNewEntryDialog({}) },
+      {
+        key: 'a:plan',
+        icon: <CalendarPlus />,
+        title: 'Plan experiment…',
+        sub: 'Schedule ahead without allocating an ID until Start',
+        run: () => openPlanDialog({}),
+      },
       { key: 'a:newprot', icon: <BookOpen />, title: 'New protocol', run: () => openNewProtocolDialog() },
       { key: 'a:newnote', icon: <NotebookPen />, title: 'New note', sub: 'Meeting notes, ideas, brainstorming', run: () => void createNote() },
       { key: 'a:newpaper', icon: <BookMarked />, title: 'Add a paper', sub: 'By DOI or PubMed ID, or from BibTeX', run: () => openPaperDialog() },

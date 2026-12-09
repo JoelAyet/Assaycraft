@@ -4,6 +4,7 @@ import { Beaker, Copy, MoreHorizontal, Plus, Scale, Trash2, X } from 'lucide-rea
 import { MenuButton, type MenuItemSpec } from '../ui/overlay';
 import { toast } from '../notebook/store';
 import { rememberInsertionPoint } from '../editor/insertion';
+import { NodeInput } from '../editor/NodeInput';
 import { toDelimited } from '../sheet/tsv';
 import {
   UNIT_GROUPS,
@@ -207,7 +208,7 @@ export function BufferView({ node, updateAttributes, editor, getPos, deleteNode 
       <div ref={rootRef} contentEditable={false}>
         <div className="gc-buffer-bar">
           <Beaker className="gc-buffer-icon" aria-hidden="true" />
-          <input
+          <NodeInput
             className="gc-buffer-name"
             value={data.name}
             placeholder={ro ? 'Buffer' : 'Buffer name, e.g. Lysis buffer'}
@@ -217,7 +218,7 @@ export function BufferView({ node, updateAttributes, editor, getPos, deleteNode 
           />
           <label className="gc-buffer-volume">
             <span>Final volume</span>
-            <input
+            <NodeInput
               className="gc-buffer-num"
               inputMode="decimal"
               value={data.volume}
@@ -260,7 +261,7 @@ export function BufferView({ node, updateAttributes, editor, getPos, deleteNode 
               {data.rows.map((r, i) => (
                 <tr key={i}>
                   <td className="col-name">
-                    <input
+                    <NodeInput
                       data-cell={`${i}:name`}
                       value={r.name}
                       placeholder={ro ? '' : i === 0 ? 'e.g. Tris-HCl pH 8.0' : 'Component'}
@@ -273,7 +274,7 @@ export function BufferView({ node, updateAttributes, editor, getPos, deleteNode 
                   </td>
                   <td className="col-qty" data-label="Stock">
                     <div className="gc-buffer-qty">
-                      <input
+                      <NodeInput
                         className="gc-buffer-num"
                         data-cell={`${i}:stock`}
                         inputMode="decimal"
@@ -296,7 +297,7 @@ export function BufferView({ node, updateAttributes, editor, getPos, deleteNode 
                   </td>
                   <td className="col-qty" data-label="Final">
                     <div className="gc-buffer-qty">
-                      <input
+                      <NodeInput
                         className="gc-buffer-num"
                         data-cell={`${i}:final`}
                         inputMode="decimal"
@@ -337,7 +338,7 @@ export function BufferView({ node, updateAttributes, editor, getPos, deleteNode 
               {(editable || data.solvent.trim()) && (
                 <tr className="gc-buffer-fill">
                   <td className="col-name">
-                    <input
+                    <NodeInput
                       value={data.solvent}
                       placeholder="Solvent (none)"
                       readOnly={ro}

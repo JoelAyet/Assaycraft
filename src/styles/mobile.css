@@ -316,6 +316,7 @@
     flex: 1 1 160px;
   }
   .gc-template-hint,
+  .gc-planned-banner,
   .gc-locked-banner,
   .gc-import-banner {
     flex-wrap: wrap;

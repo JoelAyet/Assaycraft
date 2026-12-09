@@ -9,6 +9,7 @@ import type { DocMeta } from '../notebook/model';
 import { useDocsBesidesSaves } from '../notebook/useDocs';
 import { useDocContext } from '../editor/context';
 import { rememberInsertionPoint } from '../editor/insertion';
+import { NodeInput } from '../editor/NodeInput';
 import { toDelimited } from '../sheet/tsv';
 import {
   PLATE_FORMATS,
@@ -299,7 +300,7 @@ export function PlateView({ node, updateAttributes, editor, getPos, deleteNode }
       <div ref={rootRef} contentEditable={false}>
         <div className="gc-buffer-bar gc-plate-bar">
           <Grid3x3 className="gc-plate-icon" aria-hidden="true" />
-          <input
+          <NodeInput
             className="gc-buffer-name"
             value={data.name}
             placeholder={ro ? 'Plate' : 'Plate name, e.g. ELISA plate 1'}

@@ -318,3 +318,12 @@
 .gc-doc-peek {
   padding: 20px 32px 80px;
 }
+
+.gc-card.is-planned {
+  border-style: dashed;
+  background: var(--bg-subtle);
+}
+.gc-card.is-planned.is-ready {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}

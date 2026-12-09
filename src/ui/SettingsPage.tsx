@@ -28,6 +28,7 @@ import { Logo } from './Sidebar';
 import { PageHead, PhoneBar } from './PageHeader';
 import { startTour } from './Tour';
 import { openWhatsNew } from './WhatsNew';
+import { SyncCopies } from './PhonePage';
 
 const EXAMPLE_NOUN: Record<string, [string, string]> = {
   entry: ['entry', 'entries'],
@@ -415,6 +416,8 @@ export function SettingsPage() {
             </button>
           </div>
         </section>
+
+        <SyncCopies />
 
         <section className="gc-settings-section">
           <h2>Keyboard shortcuts</h2>
