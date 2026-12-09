@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { syncSupported } from '../sync/manager';
 import { BUILTIN_EXPERIMENTS_BOARD, navigate, setState, useNotebook } from '../notebook/store';
-import { boardCards, cardNoun, type DocMeta } from '../notebook/model';
+import { boardCards, cardNoun, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
 import { startTour } from './Tour';
 import { openWhatsNew } from './WhatsNew';
 import { createCard, createNote } from '../notebook/actions';
@@ -176,7 +176,11 @@ function Palette({ close }: { close: () => void }) {
           icon: iconFor(d),
           title: (
             <>
-              {d.id && d.kind !== 'note' && <span className="id-chip">{d.id}</span>}
+              {d.id && d.kind !== 'note' ? (
+                <span className="id-chip">{d.id}</span>
+              ) : (
+                d.kind === 'entry' && <span className="id-chip is-planned">{unnumberedEntryLabel(d)}</span>
+              )}
               <span className="gc-pal-text-main">{d.title}</span>
             </>
           ),
@@ -192,7 +196,9 @@ function Palette({ close }: { close: () => void }) {
       const id = hasId ? d.id.toLowerCase() : '\u0000';
       const title = d.title.toLowerCase();
       // Papers are found by their authors and journal too.
-      const tags = `${d.tags.join(' ')} ${d.kind === 'reference' ? whereOf(d) + ' ' + refFromMeta(d).authors.join(' ') : ''}`.toLowerCase();
+      const badgeWord = d.kind === 'entry' && (!d.id || d.status === 'planned') ? unnumberedEntryLabel(d) : '';
+      const tags =
+        `${d.tags.join(' ')} ${badgeWord} ${d.kind === 'reference' ? whereOf(d) + ' ' + refFromMeta(d).authors.join(' ') : ''}`.toLowerCase();
       const text = d.text.toLowerCase();
       let score = 0;
       let ok = true;
@@ -259,8 +265,10 @@ function Palette({ close }: { close: () => void }) {
       icon: iconFor(d),
       title: (
         <>
-          {d.id && (d.kind === 'entry' || d.kind === 'card' || d.kind === 'protocol' || d.kind === 'reference') && (
+          {d.id && (d.kind === 'entry' || d.kind === 'card' || d.kind === 'protocol' || d.kind === 'reference') ? (
             <span className="id-chip">{highlight(d.id, terms[0])}</span>
+          ) : (
+            d.kind === 'entry' && <span className="id-chip is-planned">{unnumberedEntryLabel(d)}</span>
           )}
           <span className="gc-pal-text-main">{highlight(d.title, terms[0])}</span>
         </>

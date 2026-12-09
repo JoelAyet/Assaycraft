@@ -70,7 +70,7 @@ function buildExtensions(placeholder: string, commands: () => ReturnType<typeof 
 function openLink(href: string, folder: string) {
   if (isRelativeFileLink(href)) {
     const [file, fragment] = splitFragment(href);
-    const target = resolveLink(folder, file);
+    const target = currentPath(resolveLink(folder, file));
     const docs = getState().docs;
     // A stock: its collection's table, with that stock picked out.
     const stock = /(^|\/)Stocks\/[^/]+\.md$/.test(target) || docs[target]?.kind === 'stocks' ? stockLinkTarget(target, fragment, docs) : null;
@@ -79,8 +79,17 @@ function openLink(href: string, folder: string) {
     if (extname(target) === '.md') {
       // Renamed since the link was made? Docs are saved as "<id> <title>.md", so look the id up.
       const id = stem(target).split(' ')[0];
-      const byId = id && Object.values(docs).find((d) => d.id === id && d.kind !== 'board');
+      const all = Object.values(docs).filter((d) => d.kind !== 'board');
+      const byId = id && all.find((d) => d.id === id);
       if (byId) return navigate({ name: 'doc', path: byId.path });
+      const targetDir = dirname(target);
+      const targetStem = stem(target).toLowerCase();
+      const byTitle = all.filter(
+        (d) =>
+          dirname(d.path) === targetDir &&
+          (d.title.toLowerCase() === targetStem || (d.id && stem(d.path).toLowerCase() === `${d.id.toLowerCase()} ${targetStem}`)),
+      );
+      if (byTitle.length === 1) return navigate({ name: 'doc', path: byTitle[0].path });
       return toast('That page could not be found (it may have been deleted).', 'error');
     }
     return;

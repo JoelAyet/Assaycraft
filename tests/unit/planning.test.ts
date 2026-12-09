@@ -3,6 +3,7 @@ import type { FileStat, Vault, VaultEntry, WriteData } from '../../src/fs/types'
 import {
   closeNotebook,
   createEntry,
+  createNote,
   fillPlannedTemplate,
   flushWrite,
   openNotebook,
@@ -13,8 +14,16 @@ import {
   startEntry,
   syncFileName,
 } from '../../src/notebook/actions';
-import { isPlannedEntry } from '../../src/notebook/model';
+import { backlinksOf, isPlannedEntry, unnumberedEntryLabel } from '../../src/notebook/model';
 import { getState } from '../../src/notebook/store';
+import { localDate } from '../../src/lib/dates';
+
+function addDaysYmd(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
 
 class MemNotebookVault implements Vault {
   readonly kind = 'browser' as const;
@@ -231,5 +240,70 @@ describe('planned experiments lifecycle', () => {
     expect(startedRep).toBe('Projects/EXP-0002 Assay A (repeat).md');
     expect(getState().docs[startedRep]?.id).toBe('EXP-0002');
     expect(getState().docs[startedRep]?.status).toBe('in-progress');
+  });
+
+  it('preserves multi-day span when started past or ahead of the planned window', async () => {
+    await setupVault();
+    const today = localDate();
+
+    const overdue = await createEntry({
+      status: 'planned',
+      title: 'Three-day past plan',
+      date: addDaysYmd(today, -10),
+      end: addDaysYmd(today, -8),
+      open: false,
+    });
+    const startedOverdue = await startEntry(overdue, { open: false });
+    expect(getState().docs[startedOverdue]?.date).toBe(today);
+    expect(getState().docs[startedOverdue]?.end).toBe(addDaysYmd(today, 2));
+
+    const future = await createEntry({
+      status: 'planned',
+      title: 'Four-day future plan',
+      date: addDaysYmd(today, 14),
+      end: addDaysYmd(today, 17),
+      open: false,
+    });
+    const startedFuture = await startEntry(future, { open: false });
+    expect(getState().docs[startedFuture]?.date).toBe(today);
+    expect(getState().docs[startedFuture]?.end).toBe(addDaysYmd(today, 3));
+  });
+
+  it('retargets inbound links created before Start and keeps Cancelled entries unnumbered', async () => {
+    const v = await setupVault();
+    await v.write('Projects/Cas9/.keep', '');
+    await rescan();
+
+    const planned = await createEntry({
+      status: 'planned',
+      folder: 'Projects/Cas9',
+      title: 'Western blot',
+      date: '2026-12-20',
+      open: false,
+    });
+    const note = await createNote({ title: 'Lab meeting', open: false });
+    await saveBody(note, 'Follow up on [Western blot](../Projects/Cas9/Western%20blot.md#steps) soon.\n');
+
+    const started = await startEntry(planned, { open: false });
+    expect(started).toBe('Projects/Cas9/EXP-0001 Western blot.md');
+    const noteBody = await v.readText(note);
+    expect(noteBody).toContain('[EXP-0001 Western blot](../Projects/Cas9/EXP-0001%20Western%20blot.md#steps)');
+    const backlinks = backlinksOf(getState().docs[started]!, Object.values(getState().docs));
+    expect(backlinks.some((d) => d.path === note)).toBe(true);
+
+    // Cancelling an unnumbered plan changes badge label without allocating an ID.
+    const cancelledPlan = await createEntry({
+      status: 'planned',
+      title: 'Skipped blot',
+      date: '2026-12-21',
+      open: false,
+    });
+    expect(unnumberedEntryLabel(getState().docs[cancelledPlan]!)).toBe('Planned');
+    patchMeta(cancelledPlan, { status: 'cancelled' }, 0);
+    await flushWrite(cancelledPlan);
+    const metaAfter = getState().docs[cancelledPlan]!;
+    expect(metaAfter.id).toBe('');
+    expect(isPlannedEntry(metaAfter)).toBe(false);
+    expect(unnumberedEntryLabel(metaAfter)).toBe('Cancelled');
   });
 });

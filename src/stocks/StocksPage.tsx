@@ -46,7 +46,7 @@ import { freezerPath, isFreezerPath } from './freezerActions';
 import { Dialog, MenuButton, confirmDialog, openContextMenu, openDialog, promptDialog, useSheetFocus, type MenuItemSpec } from '../ui/overlay';
 import { PHONE, useMediaQuery } from '../lib/useMedia';
 import { navigate, toast, useNotebook } from '../notebook/store';
-import { LAYOUT, type DocMeta } from '../notebook/model';
+import { LAYOUT, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
 import { EXAMPLE_STOCK_NOTE } from '../notebook/seed';
 import {
   createStockCollection,
@@ -568,7 +568,11 @@ function StockDetail({
           usedIn.map((d) => (
             <button key={d.path} className="gc-stock-used-item" onClick={() => navigate({ name: 'doc', path: d.path })}>
               <FileText />
-              {d.id && <span className="id-chip">{d.id}</span>}
+              {d.id ? (
+                <span className="id-chip">{d.id}</span>
+              ) : (
+                d.kind === 'entry' && <span className="id-chip is-planned">{unnumberedEntryLabel(d)}</span>
+              )}
               <span className="gc-stock-used-title">{d.title}</span>
             </button>
           ))

@@ -13,8 +13,11 @@ import {
   encodeLinkPath,
   extname,
   isInside,
+  isRelativeFileLink,
   join,
   relative,
+  resolveLink,
+  safeDecode,
   sanitizeFileName,
   setAsciiFileNames,
   splitPath,
@@ -1163,6 +1166,73 @@ export async function fillPlannedTemplate(stalePath: string, opts: { values?: Re
   return finalPath;
 }
 
+/** Preserve a planned multi-day experiment's day span when started on `actualStartYmd`. */
+function shiftPlannedEnd(startYmd: string | undefined, endYmd: string | undefined, actualStartYmd: string): string | undefined {
+  if (!endYmd) return undefined;
+  if (!startYmd || endYmd < startYmd) return endYmd >= actualStartYmd ? endYmd : undefined;
+  const toUtcMs = (ymd: string) => {
+    const [y, m, d] = ymd.split('-').map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  const spanDays = Math.round((toUtcMs(endYmd) - toUtcMs(startYmd)) / 86_400_000);
+  if (spanDays <= 0) return undefined;
+  const shifted = new Date(toUtcMs(actualStartYmd) + spanDays * 86_400_000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}`;
+}
+
+const INBOUND_MD_LINK_RE = /(?<!!)\[((?:[^\]\\]|\\.)*)\]\((\s*)(?:<([^>\n]+)>|([^)\s]+))((?:\s+"(?:[^"\\]|\\.)*")?\s*)\)/g;
+
+/** Update inbound Markdown links pointing at a pre-start unnumbered file path after Start renames it with its new ID. */
+async function retargetInboundDocLinks(oldPath: string, newPath: string, oldTitle: string, newId: string, newTitle: string): Promise<void> {
+  if (!oldPath || !newPath || oldPath === newPath) return;
+  const v = vault();
+  const oldBase = basename(oldPath);
+  const oldBaseEnc = encodeLinkPath(oldBase);
+  const oldBaseUri = encodeURI(oldBase);
+  const oldStem = stem(oldPath);
+  const candidates = Object.values(getState().docs).filter(
+    (d) => d.path !== newPath && d.path !== oldPath && d.kind !== 'board' && d.kind !== 'stocks',
+  );
+  for (const d of candidates) {
+    try {
+      const open = openBodies.get(d.path);
+      const probe = open ? open() : await v.readText(d.path);
+      if (!probe.includes(oldBase) && !probe.includes(oldBaseEnc) && !probe.includes(oldBaseUri)) continue;
+      const fromDir = dirname(d.path);
+      await rewriteBody(
+        d.path,
+        (body) => {
+          let changed = false;
+          const next = body.replace(
+            INBOUND_MD_LINK_RE,
+            (full, label: string, leadWs: string, angleHref: string | undefined, plainHref: string | undefined, tail: string) => {
+              const rawHref = angleHref ?? plainHref ?? '';
+              if (!isRelativeFileLink(rawHref)) return full;
+              const hashIdx = rawHref.indexOf('#');
+              const rawPathPart = hashIdx < 0 ? rawHref : rawHref.slice(0, hashIdx);
+              const fragment = hashIdx < 0 ? '' : rawHref.slice(hashIdx);
+              const resolved = resolveLink(fromDir, safeDecode(rawPathPart));
+              if (resolved !== oldPath) return full;
+              changed = true;
+              const newRel = relative(fromDir, newPath);
+              const newDest = angleHref !== undefined ? `<${newRel}${fragment}>` : `${encodeLinkPath(newRel)}${fragment}`;
+              const plainLabel = label.replace(/\\(.)/g, '$1').trim();
+              const nextLabel =
+                newId && (plainLabel === oldTitle.trim() || plainLabel === oldStem) ? `${newId} ${newTitle}`.replace(/([[\]\\])/g, '\\$1') : label;
+              return `[${nextLabel}](${leadWs}${newDest}${tail})`;
+            },
+          );
+          return changed ? next : undefined;
+        },
+        'unchanged',
+      ).catch(() => undefined);
+    } catch {
+      /* skip unreadable doc */
+    }
+  }
+}
+
 /**
  * Start a planned experiment: assign the next experiment ID (if unnumbered), move any pre-bench
  * attachments & version history under the ID, expand or fill template variables including {{id}},
@@ -1181,7 +1251,7 @@ export async function startEntry(
   const nextStatus = opts.status && opts.status !== 'planned' ? opts.status : 'in-progress';
   const nextTitle = opts.title?.trim() || cur.title;
   const today = localDate();
-  const nextEnd = cur.end && cur.end >= today ? cur.end : undefined;
+  const nextEnd = shiftPlannedEnd(cur.date, cur.end, today);
 
   if (cur.id) {
     let bodyChanged = false;
@@ -1213,6 +1283,8 @@ export async function startEntry(
     return path;
   }
 
+  const initialPath = path;
+  const oldTitle = cur.title;
   const id = nextId(config.idPrefix, config.idDigits);
   try {
     const folder = dirname(path);
@@ -1271,6 +1343,9 @@ export async function startEntry(
     await runWrite(path, nextBody);
     lastBodies.set(path, nextBody);
     const finalPath = await syncFileName(path);
+    if (finalPath !== initialPath) {
+      await retargetInboundDocLinks(initialPath, finalPath, oldTitle, id, nextTitle);
+    }
     quietReloads.add(finalPath);
     externalListeners.get(finalPath)?.();
     if (opts.open) navigate({ name: 'doc', path: finalPath });
@@ -2792,6 +2867,28 @@ export async function trashSyncCopies(copies: SyncCopy[]): Promise<number> {
     moved++;
   }
   await rescan();
+  const redirect = new Map<string, string>();
+  const trashed = new Set<string>();
+  for (const { copy, original } of copies) {
+    trashed.add(copy);
+    if (original) redirect.set(copy, original);
+  }
+  const st = getState();
+  const resolveKept = (p: string | null): string | null => {
+    if (!p || !trashed.has(p)) return p;
+    const dest = redirect.get(p);
+    return dest && st.docs[dest] ? dest : null;
+  };
+  const nextPeek = resolveKept(st.peek);
+  const nextPeekSplit = resolveKept(st.peekSplit);
+  if (nextPeek !== st.peek || nextPeekSplit !== st.peekSplit) {
+    setState({ peek: nextPeek, peekSplit: nextPeekSplit });
+  }
+  if (st.route.name === 'doc' && trashed.has(st.route.path)) {
+    const dest = redirect.get(st.route.path);
+    if (dest && st.docs[dest]) navigate({ name: 'doc', path: dest }, { replace: true });
+    else navigate({ name: 'home' }, { replace: true });
+  }
   return moved;
 }
 

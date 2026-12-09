@@ -28,6 +28,7 @@ import {
   boardCards,
   cardNoun,
   slugify,
+  unnumberedEntryLabel,
   type ColorName,
   type DocMeta,
   type Priority,
@@ -383,7 +384,7 @@ function ExperimentsBoard() {
         }}
         onDrop={(doc, column) => {
           if (doc.status === column) return;
-          if (!doc.id && column !== 'planned') {
+          if (!doc.id && column !== 'planned' && column !== 'cancelled') {
             void startPlannedExperiment(doc.path, { status: column }).then((finalPath) => {
               if (finalPath && column === 'failed') {
                 const started = getState().docs[finalPath];
@@ -409,7 +410,7 @@ function ExperimentsBoard() {
         renderCard={(d) => (
           <>
             <div className="gc-card-top">
-              {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">Planned</span>}
+              {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">{unnumberedEntryLabel(d)}</span>}
               {d.locked && <span className="muted gc-card-lock">locked</span>}
             </div>
             <div className="gc-card-title">{d.title}</div>

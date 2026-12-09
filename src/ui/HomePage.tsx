@@ -19,7 +19,7 @@ import { Logo } from './Sidebar';
 import { ActivityGraph } from './ActivityGraph';
 import { ABOUT } from '../lib/about';
 import { navigate, setState, useNotebook } from '../notebook/store';
-import { backlinksOf, boardCards, docSpan, isExample, isPlannedEntry, isTask, LAYOUT, type DocMeta } from '../notebook/model';
+import { backlinksOf, boardCards, docSpan, isExample, isPlannedEntry, isTask, LAYOUT, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
 import { createCard } from '../notebook/actions';
 import { excerpt, previewText } from '../notebook/text';
 import { openNewEntryDialog } from './NewEntryDialog';
@@ -171,7 +171,7 @@ export function HomePage() {
                         <span className="gc-home-lead-title">{d.title}</span>
                         {own(d) && <span className="gc-home-lead-excerpt">{excerpt(own(d), 180)}</span>}
                         <span className="gc-home-lead-foot">
-                          {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">Planned</span>}
+                          {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">{unnumberedEntryLabel(d)}</span>}
                           <StatusPill status={st} />
                           <span className="gc-home-when">edited {formatRelative(d.modified)}</span>
                         </span>
@@ -197,7 +197,7 @@ export function HomePage() {
                               <span className="gc-list-title">{d.title}</span>
                               {own(d) && <span className="gc-home-row-excerpt">{excerpt(own(d), 90)}</span>}
                             </span>
-                            {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">Planned</span>}
+                            {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">{unnumberedEntryLabel(d)}</span>}
                             <StatusPill status={st} />
                             <span className="gc-list-when">{formatRelative(d.modified)}</span>
                           </button>
