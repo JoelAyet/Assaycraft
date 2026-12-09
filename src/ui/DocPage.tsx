@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/react';
 import {
   BookMarked,
   BookOpen,
+  CalendarPlus,
   ChevronRight,
   ExternalLink,
   Pencil,
@@ -55,7 +56,7 @@ import {
   templateVariables,
   trashDoc,
 } from '../notebook/actions';
-import { LAYOUT, PRIORITIES, backlinksOf, boardCards, cardNoun, type DocMeta } from '../notebook/model';
+import { isPlannedEntry, LAYOUT, PRIORITIES, backlinksOf, boardCards, cardNoun, type DocMeta } from '../notebook/model';
 import { Backlinks, LinkedProtocols, ProtocolProps, newEntryWithProtocol, openReleaseDialog } from './protocols';
 import { SourcePane, closeSourcePane, openSourcePane, useSourcePane } from './PdfView';
 import { MenuButton, confirmDialog, openDialog, promptDialog, type MenuItemSpec } from './overlay';
@@ -65,9 +66,10 @@ import { AutoTextarea, DateField, Prop, TagInput, TimeField, TitleInput } from '
 import { moveDocWithPrompt, SaveIndicator } from './Sidebar';
 import { PHONE, useMediaQuery } from '../lib/useMedia';
 import { openNewEntryDialog } from './NewEntryDialog';
+import { prepPlannedTemplate, startPlannedExperiment } from './PlanEntryDialog';
 import { EntryPicker } from './pickers';
 import { isWebLink, basename, dirname, isInside } from '../lib/path';
-import { formatDate, formatRelative } from '../lib/dates';
+import { formatDate, formatRelative, localDate } from '../lib/dates';
 import { downloadBlob } from '../lib/download';
 import type { TemplateIssue, TemplateVariable } from '../templates/engine';
 import { TemplateCheck, TemplateGuide } from './templateHelp';
@@ -121,6 +123,15 @@ function EntryProps({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }) {
           options={statuses}
           value={meta.status}
           onChange={(status) => {
+            if (!meta.id && status !== 'planned') {
+              void startPlannedExperiment(p, { status }).then((finalPath) => {
+                if (finalPath && status === 'failed') {
+                  const started = useNotebook.getState().docs[finalPath];
+                  if (started) openFailedDialog(started);
+                }
+              });
+              return;
+            }
             patchMeta(p, { status });
             // Failed: what next? Work out why, or plan it again.
             if (status === 'failed' && meta.status !== 'failed') openFailedDialog({ ...meta, status });
@@ -481,6 +492,9 @@ export function LinkedEntries({ meta, readOnly }: { meta: DocMeta; readOnly: boo
               <EntryPicker
                 title="Link an entry"
                 close={close}
+                exclude={Object.values(docs)
+                  .filter((d) => d.kind === 'entry' && !d.id)
+                  .map((d) => d.path)}
                 onPick={(d) => {
                   if (d.id && !links.includes(d.id)) patchMeta(meta.path, { links: [...links, d.id] });
                 }}
@@ -736,7 +750,11 @@ export function DocHeader({ meta, readOnly, compact }: { meta: DocMeta; readOnly
   return (
     <header className={`gc-doc-header ${compact ? 'is-compact' : ''}`}>
       <div className="gc-doc-kicker">
-        {meta.id && meta.kind !== 'template' && meta.kind !== 'subtemplate' && meta.kind !== 'note' && <span className="id-chip">{meta.id}</span>}
+        {meta.kind === 'entry' && !meta.id ? (
+          <span className="id-chip is-planned">Planned</span>
+        ) : (
+          meta.id && meta.kind !== 'template' && meta.kind !== 'subtemplate' && meta.kind !== 'note' && <span className="id-chip">{meta.id}</span>
+        )}
         {kind && (
           <span className="gc-kind">
             {kind.icon}
@@ -796,6 +814,9 @@ export function docMenu(meta: DocMeta, editor: Editor | null, { history = true }
     );
   }
   if (isEntry) {
+    if (isPlannedEntry(meta)) {
+      items.push({ label: 'Start experiment', icon: <Play />, onSelect: () => void startPlannedExperiment(meta.path) });
+    }
     items.push(
       { label: 'Duplicate', icon: <Copy />, onSelect: () => void duplicateDoc(meta.path) },
       {
@@ -944,6 +965,47 @@ function ImportedBanner({ meta, sourceOpen }: { meta: DocMeta; sourceOpen: boole
   );
 }
 
+/** Shown at the top of a planned entry before it has started and received an experiment ID. */
+function PlannedBanner({ meta }: { meta: DocMeta }) {
+  if (!isPlannedEntry(meta)) return null;
+  const today = localDate();
+  const due = !!meta.date && meta.date <= today;
+  const when = meta.date ? formatDate(meta.date) : null;
+  const hasDeferred = !!meta.extra?.deferredTemplate;
+  return (
+    <div className={`gc-planned-banner ${due ? 'is-ready' : ''}`} role="note">
+      <CalendarPlus />
+      <div className="gc-planned-banner-text">
+        <strong>
+          {due
+            ? meta.date === today
+              ? 'Planned for today — ready to start'
+              : `Planned for ${when} — ready to start`
+            : when
+              ? `Planned for ${when}`
+              : 'Planned experiment'}
+        </strong>
+        <span>
+          {meta.id
+            ? 'Still in Planned status — click Start when you begin.'
+            : 'No experiment ID is assigned yet. Notes, protocols, and files added now stay with this experiment when you start.'}
+          {hasDeferred && meta.template ? ` Template “${meta.template}” will be filled when started.` : ''}
+        </span>
+      </div>
+      <div className="gc-planned-banner-actions">
+        {hasDeferred && (
+          <button className="btn btn-sm" onClick={() => void prepPlannedTemplate(meta.path)}>
+            Fill template…
+          </button>
+        )}
+        <button className="btn btn-sm btn-primary" onClick={() => void startPlannedExperiment(meta.path)}>
+          <Play /> Start experiment
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function DocView({ meta, body }: { meta: DocMeta; body: string }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const phone = useMediaQuery(PHONE);
@@ -1041,7 +1103,7 @@ function DocView({ meta, body }: { meta: DocMeta; body: string }) {
         >
           <FileClock /> <span className="gc-btn-label">History</span>
         </button>
-        {(meta.kind === 'entry' || meta.kind === 'card' || isProtocol) && (
+        {((meta.kind === 'entry' && !!meta.id) || meta.kind === 'card' || isProtocol) && (
           <button
             className={`btn btn-sm ${meta.locked ? '' : 'btn-ghost'}`}
             onClick={toggleLock}
@@ -1059,6 +1121,7 @@ function DocView({ meta, body }: { meta: DocMeta; body: string }) {
         <div className="gc-doc-scroll" ref={setScrollEl}>
           <article className={`gc-doc ${isTpl ? 'is-template' : ''}`}>
             <DocHeader meta={meta} readOnly={readOnly} />
+            <PlannedBanner meta={meta} />
             {meta.kind === 'entry' && <FlowBar meta={meta} />}
             {isProtocol && <ImportedBanner meta={meta} sourceOpen={sourceOpen} />}
             {isTpl && (

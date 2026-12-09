@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import {
   BellRing,
   CalendarDays,
+  CalendarPlus,
   CalendarRange,
   CalendarSync,
   CheckSquare,
@@ -14,15 +15,17 @@ import {
   ListTodo,
   MapPin,
   Palette,
+  Play,
   Plus,
   Workflow,
 } from 'lucide-react';
 import { getState, navigate, setState, toast, useNotebook, weekStartDay } from '../notebook/store';
-import { boardCards, docSpan, isTask, LAYOUT, toYmd, type ColorName, type DocMeta } from '../notebook/model';
+import { boardCards, docSpan, isPlannedEntry, isTask, LAYOUT, toYmd, type ColorName, type DocMeta } from '../notebook/model';
 import { createCard, patchMeta, projectOf, saveConfig, setTaskDone, updateFlowStepDate, updateReminder } from '../notebook/actions';
 import type { Reminder } from '../reminders/model';
 import { Popover, usePopover } from './overlay';
 import { openNewEntryDialog } from './NewEntryDialog';
+import { openPlanDialog, prepPlannedTemplate, startPlannedExperiment } from './PlanEntryDialog';
 import { ColorPicker, projectColor, statusOf } from './status';
 import { dirname, join } from '../lib/path';
 import { clock, formatTime, formatTimeRange, formatTimeShort, localDate, minutesOf, LOCALE } from '../lib/dates';
@@ -74,6 +77,10 @@ interface CalItem {
   endTime?: string;
   color: ColorName;
   done: boolean;
+  /** Planned experiment still waiting to be started (unnumbered until then). */
+  planned?: boolean;
+  /** Planned experiment whose scheduled date has arrived or passed. */
+  ready?: boolean;
   /** Its project, or the calendar it comes from. */
   where?: string;
 }
@@ -91,6 +98,7 @@ function byStart(a: CalItem, b: CalItem): number {
 
 function docItem(d: DocMeta, span: { start: string; end: string }, color: ColorName, done: boolean): CalItem {
   const entry = d.kind === 'entry';
+  const planned = entry && isPlannedEntry(d);
   return {
     key: d.path,
     kind: entry ? 'entry' : 'card',
@@ -103,6 +111,8 @@ function docItem(d: DocMeta, span: { start: string; end: string }, color: ColorN
     endTime: d.endTime,
     color,
     done,
+    planned,
+    ready: planned && span.start <= localDate(),
     where: projectOf(d.path) || undefined,
   };
 }
@@ -227,12 +237,79 @@ function useOtherCalendars(from: string, to: string): CalItem[] {
 
 /** An event of another calendar, open: what, when and where. */
 const usePeekEvent = create<{ item: CalItem; anchor: DOMRect } | null>(() => null);
+/** A planned entry clicked on the calendar grid: quick Start or Open popover. */
+const usePeekPlan = create<{ item: CalItem; anchor: DOMRect } | null>(() => null);
 
 function open(item: CalItem, anchor?: HTMLElement) {
   if (item.kind === 'reminder' || item.kind === 'step') navigate({ name: 'doc', path: item.doc!.path });
   else if (item.kind === 'event') usePeekEvent.setState({ item, anchor: (anchor ?? document.body).getBoundingClientRect() }, true);
   else if (item.kind === 'card') setState({ peek: item.doc!.path });
+  else if (item.planned && item.doc) usePeekPlan.setState({ item, anchor: (anchor ?? document.body).getBoundingClientRect() }, true);
   else navigate({ name: 'doc', path: item.doc!.path });
+}
+
+function PlanPeek() {
+  const peek = usePeekPlan();
+  if (!peek || !peek.item.doc) return null;
+  const { item, anchor } = peek;
+  const doc = item.doc!;
+  const day = (d: string) => parseYmd(d).toLocaleDateString(LOCALE, { weekday: 'long', month: 'long', day: 'numeric' });
+  const when = item.start === item.end ? day(item.start) : `${day(item.start)} – ${day(item.end)}`;
+  const close = () => usePeekPlan.setState(null, true);
+  return (
+    <Popover anchor={anchor} onClose={close} className="gc-event-peek gc-plan-peek">
+      <div className="gc-event-peek-body">
+        <div className="gc-plan-peek-badges">
+          <span className="id-chip is-planned">Planned</span>
+          {item.ready && <span className="pill pill-sq tone-blue">ready to start</span>}
+        </div>
+        <h3>{item.title}</h3>
+        <p>
+          {when}
+          {item.time && (
+            <>
+              <br />
+              {formatTimeRange(item.time, item.endTime)}
+            </>
+          )}
+        </p>
+        {(item.where || doc.template) && (
+          <p className="muted gc-event-peek-cal">{[item.where, doc.template && `Template: ${doc.template}`].filter(Boolean).join(' · ')}</p>
+        )}
+        <div className="gc-plan-peek-actions">
+          <button
+            className={`btn btn-sm ${item.ready ? 'btn-primary' : ''}`}
+            onClick={() => {
+              close();
+              void startPlannedExperiment(doc.path, { open: true });
+            }}
+          >
+            <Play /> Start
+          </button>
+          {!!doc.extra?.deferredTemplate && (
+            <button
+              className="btn btn-sm"
+              onClick={() => {
+                close();
+                void prepPlannedTemplate(doc.path).then((p) => p && navigate({ name: 'doc', path: p }));
+              }}
+            >
+              Fill template…
+            </button>
+          )}
+          <button
+            className="btn btn-sm"
+            onClick={() => {
+              close();
+              navigate({ name: 'doc', path: doc.path });
+            }}
+          >
+            Open notes
+          </button>
+        </div>
+      </div>
+    </Popover>
+  );
 }
 
 function EventPeek() {
@@ -414,7 +491,7 @@ function ItemLabel({ item, time = 'full', icon = true }: { item: CalItem; time?:
 /** What a chip's tooltip says: ID, title, time, project or calendar. */
 const itemTitle = (item: CalItem) =>
   [
-    item.id,
+    item.id || (item.planned ? (item.ready ? 'Planned (ready to start)' : 'Planned') : undefined),
     item.title,
     item.time && formatTimeRange(item.time, item.endTime),
     item.kind === 'step' ? `planned step of ${[item.doc?.id, item.doc?.title].filter(Boolean).join(' ')}` : item.where,
@@ -434,7 +511,16 @@ function NewOnDay({ day, time, anchor, onClose }: { day: string; time?: string; 
         className="menu-item"
         onClick={() => {
           onClose();
-          openNewEntryDialog({ date: day, time, status: day > localDate() ? 'planned' : 'in-progress' });
+          openPlanDialog({ date: day, time });
+        }}
+      >
+        <CalendarPlus /> {time ? 'Plan experiment at this time' : 'Plan experiment on this day'}
+      </button>
+      <button
+        className="menu-item"
+        onClick={() => {
+          onClose();
+          openNewEntryDialog({ date: day, time, status: 'in-progress' });
         }}
       >
         <FlaskConical /> {time ? 'New entry at this time' : 'New entry on this day'}
@@ -500,7 +586,7 @@ function CalBar({
   week?: boolean;
 }) {
   const { item, lane, sc, ec } = p;
-  const className = `gc-cal-item tone-${item.color} ${item.done ? 'is-done' : ''} ${item.start < ws ? 'cont-left' : ''} ${item.end > we ? 'cont-right' : ''} is-${item.kind === 'card' ? 'task' : item.kind}`;
+  const className = `gc-cal-item tone-${item.color} ${item.done ? 'is-done' : ''} ${item.planned ? 'is-planned' : ''} ${item.ready ? 'is-ready' : ''} ${item.start < ws ? 'cont-left' : ''} ${item.end > we ? 'cont-right' : ''} is-${item.kind === 'card' ? 'task' : item.kind}`;
   const style = { gridColumn: `${sc + 1} / ${ec + 2}`, gridRow: lane + 1 };
   const onDragStart = (e: DragEvent) => {
     if (!item.doc) return;
@@ -1019,7 +1105,7 @@ function TimedEvent({ t }: { t: Timed }) {
   };
   return (
     <div
-      className={`gc-tevent tone-${item.color} is-${item.kind === 'card' ? 'task' : item.kind} ${item.done ? 'is-done' : ''} ${short ? 'is-short' : ''} ${length !== null ? 'is-resizing' : ''}`}
+      className={`gc-tevent tone-${item.color} is-${item.kind === 'card' ? 'task' : item.kind} ${item.done ? 'is-done' : ''} ${item.planned ? 'is-planned' : ''} ${item.ready ? 'is-ready' : ''} ${short ? 'is-short' : ''} ${length !== null ? 'is-resizing' : ''}`}
       style={style}
       draggable={movable}
       title={itemTitle(item)}
@@ -1139,6 +1225,25 @@ function AgendaRow({ item, day }: { item: CalItem; day?: string }) {
         </button>
       </div>
     );
+  if (item.kind === 'entry' && item.planned && item.doc) {
+    return (
+      <div className={`gc-agenda-item-wrap is-planned ${item.ready ? 'is-ready' : ''}`}>
+        <button
+          className={`gc-agenda-item is-entry is-planned ${item.ready ? 'is-ready' : ''}`}
+          onClick={() => navigate({ name: 'doc', path: item.doc!.path })}
+        >
+          {inner}
+        </button>
+        <button
+          className={`btn btn-sm ${item.ready ? 'btn-primary' : ''} gc-agenda-start`}
+          title="Assign an experiment ID and start now"
+          onClick={() => void startPlannedExperiment(item.doc!.path, { open: true })}
+        >
+          <Play /> Start
+        </button>
+      </div>
+    );
+  }
   return (
     <button className={`gc-agenda-item is-${item.kind} ${item.done ? 'is-done' : ''}`} onClick={(e) => open(item, e.currentTarget)}>
       {inner}
@@ -1188,6 +1293,7 @@ function AgendaView({ items }: { items: CalItem[] }) {
   const today = localDate();
   const from = addDays(today, -7);
   const to = addDays(today, 60);
+  const readyPlans = items.filter((i) => i.kind === 'entry' && i.planned && i.end < today);
   const overdue = items.filter((i) => i.kind === 'card' && !i.done && i.end < today);
   const days = new Map<string, CalItem[]>();
   for (const it of items) {
@@ -1202,6 +1308,14 @@ function AgendaView({ items }: { items: CalItem[] }) {
   const sorted = [...days.entries()].sort(([a], [b]) => a.localeCompare(b));
   return (
     <div className="gc-agenda">
+      {readyPlans.length > 0 && (
+        <section className="gc-agenda-day is-today">
+          <h3>Ready to start</h3>
+          {readyPlans.map((i) => (
+            <AgendaRow key={'ready-' + i.key} item={i} />
+          ))}
+        </section>
+      )}
       {overdue.length > 0 && (
         <section className="gc-agenda-day is-overdue">
           <h3>Overdue tasks</h3>
@@ -1473,11 +1587,18 @@ export function CalendarPage() {
               <NewButton
                 what="entry"
                 onClick={() => openNewEntryDialog({})}
-                more={taskBoards.map((b) => ({
-                  label: `New task in ${b.title}`,
-                  icon: <ListTodo />,
-                  onSelect: () => void createCard(dirname(b.path), { due: today, open: true }),
-                }))}
+                more={[
+                  {
+                    label: 'Plan experiment…',
+                    icon: <CalendarPlus />,
+                    onSelect: () => openPlanDialog({ date: today }),
+                  },
+                  ...taskBoards.map((b) => ({
+                    label: `New task in ${b.title}`,
+                    icon: <ListTodo />,
+                    onSelect: () => void createCard(dirname(b.path), { due: today, open: true }),
+                  })),
+                ]}
               />
             </>
           }
@@ -1515,6 +1636,7 @@ export function CalendarPage() {
         {colorBy === 'project' && <ProjectLegend items={notebookItems} />}
       </div>
       <EventPeek />
+      <PlanPeek />
       <div className="gc-calendar-body" ref={bodyRef}>
         {view === 'month' ? (
           <MonthView key={`${ymd(month)}-${weekStart}`} month={month} items={items} weekStart={weekStart} />
@@ -1591,7 +1713,7 @@ export function WeekCalendar({ week, onWeek }: { week: string; onWeek: (day: str
                 <span className="gc-weekblock-num">{d.getDate()}</span>
               </header>
               {list.map((item) => {
-                const className = `gc-cal-item tone-${item.color} ${item.done ? 'is-done' : ''} is-${item.kind === 'card' ? 'task' : item.kind}`;
+                const className = `gc-cal-item tone-${item.color} ${item.done ? 'is-done' : ''} ${item.planned ? 'is-planned' : ''} ${item.ready ? 'is-ready' : ''} is-${item.kind === 'card' ? 'task' : item.kind}`;
                 const time = day === item.start ? ('short' as const) : false;
                 // Tasks and checklist reminders are ticked off here too.
                 return checkable(item) ? (
@@ -1618,6 +1740,7 @@ export function WeekCalendar({ week, onWeek }: { week: string; onWeek: (day: str
         })}
       </div>
       <EventPeek />
+      <PlanPeek />
     </div>
   );
 }

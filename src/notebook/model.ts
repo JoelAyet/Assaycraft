@@ -375,6 +375,18 @@ export function isExample(meta: Pick<DocMeta, 'extra'>): boolean {
   return meta.extra?.example === true;
 }
 
+/** An experiment planned ahead of time: unnumbered (`!meta.id`) or still in `'planned'` status. */
+export function isPlannedEntry(meta: Pick<DocMeta, 'kind' | 'id' | 'status'>): boolean {
+  return (
+    meta.kind === 'entry' &&
+    meta.status !== 'completed' &&
+    meta.status !== 'failed' &&
+    meta.status !== 'cancelled' &&
+    meta.status !== 'done' &&
+    (!meta.id || meta.status === 'planned')
+  );
+}
+
 /** Calendar span of a doc, as YYYY-MM-DD strings (null when it has no date). */
 export function docSpan(meta: DocMeta): { start: string; end: string } | null {
   if (meta.kind === 'entry') {

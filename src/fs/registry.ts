@@ -41,6 +41,8 @@ export interface KnownNotebook {
   handle?: FileSystemDirectoryHandle;
   pairings?: Pairing[];
   link?: ComputerLink;
+  /** Remembered after unlinking, so pairing with the same computer again reuses this local copy. */
+  lastLinkedNotebook?: string;
   /** The private calendar link this device keeps up to date: its address and the key to change it. */
   feed?: { id: string; key: string };
 }

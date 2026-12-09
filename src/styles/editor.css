@@ -2246,3 +2246,44 @@ body.is-marquee * {
 .gc-props-fold.is-open .gc-props {
   margin-top: 8px;
 }
+
+.gc-planned-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 18px;
+  padding: 11px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.gc-planned-banner.is-ready {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+.gc-planned-banner > svg:first-child {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--accent-text);
+}
+.gc-planned-banner-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.gc-planned-banner-text strong {
+  color: var(--text);
+  font-weight: 620;
+}
+.gc-planned-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}

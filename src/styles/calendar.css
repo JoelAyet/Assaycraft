@@ -1132,3 +1132,45 @@
     border-top: none;
   }
 }
+
+.gc-cal-item.is-planned,
+.gc-tevent.is-planned {
+  border-style: dashed;
+}
+.gc-cal-item.is-planned.is-ready,
+.gc-tevent.is-planned.is-ready {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.gc-agenda-item-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.gc-agenda-item-wrap .gc-agenda-item {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.gc-agenda-item-wrap.is-planned .gc-agenda-item {
+  border-style: dashed;
+}
+.gc-agenda-item-wrap.is-planned.is-ready .gc-agenda-item {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.gc-agenda-start {
+  flex: none;
+}
+.gc-plan-peek-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.gc-plan-peek-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}

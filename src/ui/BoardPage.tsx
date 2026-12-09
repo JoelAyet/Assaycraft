@@ -13,6 +13,7 @@ import {
   MoreHorizontal,
   Palette,
   Pencil,
+  Play,
   Plus,
   Settings,
   Trash2,
@@ -20,11 +21,23 @@ import {
 } from 'lucide-react';
 import { openFailedDialog, failedMenu, repeatExperiment, troubleshootExperiment } from './failedNext';
 import { BUILTIN_EXPERIMENTS_BOARD, getState, navigate, setState, toast, useNotebook } from '../notebook/store';
-import { LAYOUT, PRIORITIES, boardCards, cardNoun, slugify, type ColorName, type DocMeta, type Priority, type StatusOption } from '../notebook/model';
+import {
+  isPlannedEntry,
+  LAYOUT,
+  PRIORITIES,
+  boardCards,
+  cardNoun,
+  slugify,
+  type ColorName,
+  type DocMeta,
+  type Priority,
+  type StatusOption,
+} from '../notebook/model';
 import { createCard, patchMeta, projectOf, trashBoard, trashDoc } from '../notebook/actions';
 import { MenuButton, Popover, confirmDialog, openContextMenu, promptDialog, type MenuItemSpec } from './overlay';
 import { ColorPicker, PriorityPill, TagPill } from './status';
 import { openNewEntryDialog } from './NewEntryDialog';
+import { openPlanDialog, startPlannedExperiment } from './PlanEntryDialog';
 import { entryMenu } from './Sidebar';
 import { dirname, join } from '../lib/path';
 import { formatTimeRange, localDate, LOCALE } from '../lib/dates';
@@ -327,9 +340,10 @@ function ExperimentsBoard() {
   );
   const items = useFiltered(entries, q);
   const sort = useMemo(
-    () => (a: DocMeta, b: DocMeta) => (b.date ?? b.created ?? '').localeCompare(a.date ?? a.created ?? '') || b.id.localeCompare(a.id),
+    () => (a: DocMeta, b: DocMeta) => (b.date ?? b.created ?? '').localeCompare(a.date ?? a.created ?? '') || (b.id || '').localeCompare(a.id || ''),
     [],
   );
+  const today = localDate();
   return (
     <div className="gc-page gc-board-page">
       <PhoneBar />
@@ -362,14 +376,31 @@ function ExperimentsBoard() {
         sortItems={sort}
         quickAdd={false}
         doneColumn="completed"
-        cardClass={(d) => (d.status === 'failed' ? 'is-failed' : '')}
+        cardClass={(d) => {
+          const planned = isPlannedEntry(d);
+          const ready = planned && !!d.date && d.date <= today;
+          return [d.status === 'failed' ? 'is-failed' : '', planned ? 'is-planned' : '', ready ? 'is-ready' : ''].filter(Boolean).join(' ');
+        }}
         onDrop={(doc, column) => {
           if (doc.status === column) return;
+          if (!doc.id && column !== 'planned') {
+            void startPlannedExperiment(doc.path, { status: column }).then((finalPath) => {
+              if (finalPath && column === 'failed') {
+                const started = getState().docs[finalPath];
+                if (started) openFailedDialog(started);
+              }
+            });
+            return;
+          }
           patchMeta(doc.path, { status: column }, 200);
           // Failed: what next? Work out why, or plan it again.
           if (column === 'failed') openFailedDialog({ ...doc, status: column });
         }}
-        onAdd={(column) => openNewEntryDialog({ status: column, folder: project || undefined })}
+        onAdd={(column) =>
+          column === 'planned'
+            ? openPlanDialog({ folder: project || undefined })
+            : openNewEntryDialog({ status: column, folder: project || undefined })
+        }
         onOpen={(d) => navigate({ name: 'doc', path: d.path })}
         cardMenu={(d) => {
           const next = failedMenu(d);
@@ -378,10 +409,24 @@ function ExperimentsBoard() {
         renderCard={(d) => (
           <>
             <div className="gc-card-top">
-              <span className="id-chip">{d.id}</span>
+              {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">Planned</span>}
               {d.locked && <span className="muted gc-card-lock">locked</span>}
             </div>
             <div className="gc-card-title">{d.title}</div>
+            {isPlannedEntry(d) && (
+              <div className="gc-card-next">
+                <button
+                  className={`btn btn-sm ${d.date && d.date <= today ? 'btn-primary' : ''}`}
+                  title="Assign an experiment ID and start now"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void startPlannedExperiment(d.path, { open: true });
+                  }}
+                >
+                  <Play /> Start
+                </button>
+              </div>
+            )}
             {d.status === 'failed' && (
               <div className="gc-card-next">
                 <button

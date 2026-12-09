@@ -216,6 +216,8 @@ export class SyncEngine {
   private resend = new Set<string>();
   /** Files to send (once live) as the winner of a comparison: the other side keeps what it replaces. */
   private resolvedSend = new Set<string>();
+  /** Maps NFC-normalized wire paths to non-NFC (e.g. macOS NFD) paths on disk when they differ. */
+  private diskPath = new Map<string, string>();
   private finish?: () => Promise<void>;
 
   readonly synced: Promise<void>;
@@ -225,6 +227,14 @@ export class SyncEngine {
     this.hashes = o.hashes ?? new HashCache();
     this.synced = new Promise((resolve) => (this.resolveSynced = resolve));
   }
+
+  private rawPath = (path: string) => this.diskPath.get(path) ?? path;
+
+  private trackPath = (path: string): string => {
+    const nfc = path.normalize('NFC');
+    if (nfc !== path) this.diskPath.set(nfc, path);
+    return nfc;
+  };
 
   get isLive() {
     return this.live;
@@ -275,13 +285,14 @@ export class SyncEngine {
   private async sendManifest() {
     const raw = this.o.vault.raw;
     const { files, dirs } = await walk(raw);
-    const entries: [string, Entry][] = dirs.map((d) => [d, DIR]);
+    const entries: [string, Entry][] = dirs.map((d) => [this.trackPath(d), DIR]);
     const skipped: string[] = [];
-    for (const path of files) {
-      const h = await this.hashes.of(raw, path);
+    for (const file of files) {
+      const h = await this.hashes.of(raw, file);
       if (h === undefined) continue;
-      entries.push([path, h]);
-      if (h === null) skipped.push(path);
+      const nfc = this.trackPath(file);
+      entries.push([nfc, h]);
+      if (h === null) skipped.push(nfc);
     }
     this.mine = new Map(entries);
     if (skipped.length) this.o.onSkipped?.(skipped);
@@ -306,7 +317,9 @@ export class SyncEngine {
   private async reconcile() {
     if (this.reconciling) return;
     this.reconciling = true;
-    const { files: base, confirmed } = (await this.o.base?.load()) ?? { files: {}, confirmed: true };
+    const { files: rawBase, confirmed } = (await this.o.base?.load()) ?? { files: {}, confirmed: true };
+    const base: Record<string, Hash> = {};
+    for (const [k, v] of Object.entries(rawBase)) base[k.normalize('NFC')] = v;
     this.agreed = new Map(Object.entries(base));
     const L = this.mine!;
     const F = this.theirs;
@@ -341,8 +354,11 @@ export class SyncEngine {
       }
       // Missing on the follower: deleted there, if the base can be trusted to say it had it.
       if (f === undefined) (canDeleteMine && b !== undefined && l === b ? delMine : push).push(path);
-      else if (l === undefined) (b !== undefined && f === b ? delTheirs : pull).push(path);
-      else if (f === b) push.push(path);
+      else if (l === undefined) {
+        // Missing on leader: deleted/renamed/moved here if base agrees OR leader knows this exact version from history/trash/moved-id.
+        if ((b !== undefined && f === b) || (b === undefined && (await this.o.hadVersion?.(path, f).catch(() => false)))) delTheirs.push(path);
+        else pull.push(path);
+      } else if (f === b) push.push(path);
       else if (l === b) pull.push(path);
       // Not in the base (or none): the follower's may just be an older version the leader had.
       else if (await this.o.hadVersion?.(path, f).catch(() => false)) push.push(path);
@@ -363,10 +379,12 @@ export class SyncEngine {
       });
     const raw = this.o.vault.raw;
     for (const path of delMine) {
+      const rp = this.rawPath(path);
       // Only if it is still as listed: saved meanwhile, it stays, and goes to the follower once live.
-      if ((await this.hashes.of(raw, path)) === L.get(path) && !this.busy(path)) {
-        await raw.remove(path);
-        this.applied(path);
+      if ((await this.hashes.of(raw, rp)) === L.get(path) && !this.busy(rp)) {
+        await raw.remove(rp);
+        this.diskPath.delete(path);
+        this.applied(rp);
       } else this.dirty.add(path);
       this.step();
     }
@@ -413,11 +431,14 @@ export class SyncEngine {
         if (h) final.set(path, h);
       }
       this.resend.clear();
-      for (const dir of [...rmdirMine].sort((a, b) => b.length - a.length))
-        if (await this.emptyDir(dir)) {
-          await raw.remove(dir);
-          this.applied(dir);
+      for (const dir of [...rmdirMine].sort((a, b) => b.length - a.length)) {
+        const rd = this.rawPath(dir);
+        if (await this.emptyDir(rd)) {
+          await raw.remove(rd);
+          this.diskPath.delete(dir);
+          this.applied(rd);
         }
+      }
       const list = parts([...final]);
       for (let i = 0; i < list.length; i++) await this.send({ t: 'known', entries: list[i] });
       await this.send({ t: 'synced' });
@@ -436,7 +457,7 @@ export class SyncEngine {
   }
 
   private busy(path: string) {
-    return this.o.isBusy?.(path) ?? false;
+    return (this.o.isBusy?.(path) || this.o.isBusy?.(this.rawPath(path))) ?? false;
   }
 
   /** No file (that syncs) left anywhere inside the folder. */
@@ -496,11 +517,12 @@ export class SyncEngine {
 
   private async readLocal(path: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; h: Hash; st: FileStat } | null> {
     const raw = this.o.vault.raw;
-    const st = await raw.stat(path);
+    const rp = this.rawPath(path);
+    const st = await raw.stat(rp);
     if (!st || st.size > MAX_FILE) return null;
-    const bytes = await readBytes(raw, path);
+    const bytes = await readBytes(raw, rp);
     const h = await fingerprint(bytes);
-    this.hashes.note(path, st, h);
+    this.hashes.note(rp, st, h);
     return { bytes, h, st };
   }
 
@@ -523,16 +545,18 @@ export class SyncEngine {
   /** A file changed here other than through the vault (e.g. sent by another phone): send it. */
   changed(path: string) {
     if (!syncable(path)) return;
-    if (this.live) this.schedule(path);
-    else this.dirty.add(path);
+    const nfc = this.trackPath(path);
+    if (this.live) this.schedule(nfc);
+    else this.dirty.add(nfc);
   }
 
   private onLocal(change: VaultChange) {
     const paths = change.op === 'move' ? [change.from, change.to] : [change.path];
     for (const path of paths) {
       if (!syncable(path)) continue;
-      if (this.live) this.schedule(path);
-      else this.dirty.add(path);
+      const nfc = this.trackPath(path);
+      if (this.live) this.schedule(nfc);
+      else this.dirty.add(nfc);
     }
   }
 
@@ -550,6 +574,7 @@ export class SyncEngine {
 
   private async sendChange(path: string) {
     const raw = this.o.vault.raw;
+    const rp = this.rawPath(path);
     const local = await this.readLocal(path);
     if (local) {
       const before = this.known.get(path);
@@ -559,10 +584,11 @@ export class SyncEngine {
       this.known.set(path, local.h);
       return;
     }
-    if (await raw.exists(path)) {
-      if (!(await raw.stat(path))) await this.send({ t: 'mkdir', path }); // a directory
+    if (await raw.exists(rp)) {
+      if (!(await raw.stat(rp))) await this.send({ t: 'mkdir', path }); // a directory
       return;
     }
+    this.diskPath.delete(path);
     const inside = [...this.known.keys()].filter((k) => k.startsWith(path + '/'));
     const dir = this.known.get(path) === DIR || inside.length > 0 || !this.known.has(path);
     await this.send({ t: 'del', path, base: this.known.get(path), dir });
@@ -576,7 +602,7 @@ export class SyncEngine {
     const { header, payload } = decodeMessage(data);
     switch (header.t) {
       case 'manifest':
-        for (const [path, h] of header.entries as [string, Entry][]) this.theirs.set(path, h);
+        for (const [path, h] of header.entries as [string, Entry][]) this.theirs.set(path.normalize('NFC'), h);
         if (header.last) {
           this.theirsComplete = true;
           if (this.o.role === 'leader' && this.mine) await this.reconcile();
@@ -597,11 +623,14 @@ export class SyncEngine {
         this.incomingKnown.push(...(header.entries as [string, Hash][]));
         return;
       case 'synced':
-        for (const dir of [...new Set(this.pendingRmdir)].sort((a, b) => b.length - a.length))
-          if (await this.emptyDir(dir)) {
-            await this.o.vault.raw.remove(dir);
-            this.applied(dir);
+        for (const dir of [...new Set(this.pendingRmdir)].sort((a, b) => b.length - a.length)) {
+          const rd = this.rawPath(dir);
+          if (await this.emptyDir(rd)) {
+            await this.o.vault.raw.remove(rd);
+            this.diskPath.delete(dir);
+            this.applied(rd);
           }
+        }
         this.pendingRmdir = [];
         this.known = new Map(this.incomingKnown);
         this.incomingKnown = [];
@@ -631,10 +660,12 @@ export class SyncEngine {
     // Deferred until `synced`: files inside these folders are deleted below (and across later plan parts).
     for (const dir of (header.rmdir as string[] | undefined) ?? []) this.pendingRmdir.push(dir);
     for (const path of header.del as string[]) {
+      const rp = this.rawPath(path);
       // Only if it has not changed here since the list was made (if it has, the change is sent once live).
-      if ((await this.hashes.of(raw, path)) === this.mine?.get(path) && !this.busy(path)) {
-        await raw.remove(path);
-        this.applied(path);
+      if ((await this.hashes.of(raw, rp)) === this.mine?.get(path) && !this.busy(path)) {
+        await raw.remove(rp);
+        this.diskPath.delete(path);
+        this.applied(rp);
       } else this.dirty.add(path);
       this.step();
     }
@@ -661,7 +692,7 @@ export class SyncEngine {
     }
     this.pieces.delete(id);
     const bytes = concat(entry.pieces);
-    const path = header.path as string;
+    const path = (header.path as string).normalize('NFC');
     const h = header.h as Hash;
     if ((await fingerprint(bytes)) !== h) throw new Error(`${path} arrived damaged`);
     if (!syncable(path)) return;
@@ -686,7 +717,7 @@ export class SyncEngine {
       this.held.set(path, { bytes, h });
       return;
     }
-    const now = await this.hashes.of(this.o.vault.raw, path);
+    const now = await this.hashes.of(this.o.vault.raw, this.rawPath(path));
     if (now === null) return; // too big here to compare: stays
     const leader = this.o.role === 'leader';
     if (now !== h && (now !== this.mine?.get(path) || this.busy(path))) {
@@ -721,7 +752,7 @@ export class SyncEngine {
 
   /** A file changed on the other device. `resolved`: it won over this side's version, which goes into the history. */
   private async onPut(path: string, bytes: Uint8Array<ArrayBuffer>, h: Hash, base: Hash | undefined, resolved = false) {
-    const current = await this.hashes.of(this.o.vault.raw, path);
+    const current = await this.hashes.of(this.o.vault.raw, this.rawPath(path));
     if (current === h) {
       this.known.set(path, h);
       await this.have(path, h);
@@ -753,7 +784,8 @@ export class SyncEngine {
 
   private async onDelete(header: Message) {
     const raw = this.o.vault.raw;
-    const path = header.path as string;
+    const path = (header.path as string).normalize('NFC');
+    const rp = this.rawPath(path);
     if (header.dir) {
       // File by file: what was changed or added here since stays (and goes back to the other side).
       const kept: string[] = [];
@@ -762,27 +794,32 @@ export class SyncEngine {
         for (const e of await raw.list(dir).catch(() => [])) {
           if (e.kind === 'directory') await visit(e.path);
           else if (!syncable(e.path)) continue;
-          else if ((await this.hashes.of(raw, e.path)) === this.known.get(e.path) && !this.busy(e.path)) removed.push(e.path);
-          else kept.push(e.path);
+          else {
+            const nfc = this.trackPath(e.path);
+            if ((await this.hashes.of(raw, e.path)) === this.known.get(nfc) && !this.busy(nfc)) removed.push(e.path);
+            else kept.push(nfc);
+          }
         }
       };
-      await visit(path);
+      await visit(rp);
       for (const k of [...this.known.keys()]) if (k === path || k.startsWith(path + '/')) this.known.delete(k);
       if (!kept.length) {
-        await raw.remove(path);
-        this.applied(path);
+        await raw.remove(rp);
+        this.diskPath.delete(path);
+        this.applied(rp);
         await this.have(path, null, true);
         return;
       }
       for (const file of removed) {
         await raw.remove(file);
+        this.diskPath.delete(file.normalize('NFC'));
         this.applied(file);
-        await this.have(file, null);
+        await this.have(file.normalize('NFC'), null);
       }
       for (const file of kept) await this.sendChange(file);
       return;
     }
-    const current = await this.hashes.of(raw, path);
+    const current = await this.hashes.of(raw, rp);
     this.known.delete(path);
     if (current === null) return;
     if (current === undefined) return this.have(path, null);
@@ -792,8 +829,9 @@ export class SyncEngine {
       if (!busy) await this.sendChange(path);
       return;
     }
-    await raw.remove(path);
-    this.applied(path);
+    await raw.remove(rp);
+    this.diskPath.delete(path);
+    this.applied(rp);
     await this.have(path, null);
   }
 
@@ -833,7 +871,8 @@ export class SyncEngine {
 
   private async writeLocal(path: string, bytes: Uint8Array<ArrayBuffer>, h: Hash, when: 'compare' | 'live' | 'resolve') {
     const raw = this.o.vault.raw;
-    if (this.o.beforeOverwrite && (await raw.stat(path))) await this.o.beforeOverwrite(path, when);
+    const rp = this.rawPath(path);
+    if (this.o.beforeOverwrite && (await raw.stat(rp))) await this.o.beforeOverwrite(rp, when);
     let data: string | Uint8Array<ArrayBuffer> = bytes;
     if (TEXT.test(path)) {
       try {
@@ -842,10 +881,10 @@ export class SyncEngine {
         /* not UTF-8: keep the bytes */
       }
     }
-    await raw.write(path, data);
-    const st = await raw.stat(path);
-    if (st) this.hashes.note(path, st, h);
-    this.applied(path);
+    await raw.write(rp, data);
+    const st = await raw.stat(rp);
+    if (st) this.hashes.note(rp, st, h);
+    this.applied(rp);
   }
 
   private applied(path: string) {
