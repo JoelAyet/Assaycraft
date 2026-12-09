@@ -129,7 +129,8 @@ test('the week shows the hours: plan at an hour, move to another, or make it all
   expect(errors).toEqual([]);
 });
 
-test('in a note too, a drag from the text into another paragraph selects whole blocks', async ({ page }) => {
+test('in a note too, a box drawn from the margin selects whole blocks', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await openFolderNotebook(page);
   await page.locator('.gc-nav-item', { hasText: 'Notes' }).click();
   await page.locator('.gc-new-main').click();
@@ -143,10 +144,9 @@ test('in a note too, a drag from the text into another paragraph selects whole b
   const ps = page.locator('.ProseMirror > p');
   const a = (await ps.nth(0).boundingBox())!;
   const c = (await ps.nth(2).boundingBox())!;
-  await page.mouse.move(a.x + 10, a.y + a.height / 2);
+  await page.mouse.move(a.x - 30, a.y + 4);
   await page.mouse.down();
-  await page.mouse.move(a.x + 20, a.y + a.height / 2, { steps: 2 });
-  await page.mouse.move(c.x + 10, c.y + c.height / 2, { steps: 6 });
+  await page.mouse.move(c.x + 40, c.y + c.height - 2, { steps: 6 });
   await page.mouse.up();
   await expect(page.locator('.gc-block-selected')).toHaveCount(3);
   await page.keyboard.press('Delete');

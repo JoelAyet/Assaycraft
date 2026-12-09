@@ -1,7 +1,6 @@
 /**
- * Block selection, to delete, cut or copy whole blocks (paragraphs, tables, images, buffers…)
- * together: drag from anywhere around the text and a light-blue box selects the blocks it touches;
- * or drag from inside the text into another block.
+ * Block selection, to delete, cut, copy or format whole blocks (paragraphs, tables, images, buffers…)
+ * together: drag from anywhere around the text and a light-blue box selects the blocks it touches.
  */
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
@@ -17,15 +16,32 @@ export const blockSelectKey = new PluginKey<Range | null>('blockSelect');
 
 const selectedRange = (view: EditorView) => blockSelectKey.getState(view.state) ?? null;
 
-/** The top-level block holding `pos`, or the nearest one. */
-function blockAt(view: EditorView, pos: number): Range | null {
+/**
+ * When whole blocks are selected (via the margin marquee), turn that block range into a
+ * ProseMirror text selection spanning all of their textblocks so formatting tools (lists,
+ * highlight, bold, headings…) act on every selected block rather than only the first.
+ */
+export function expandBlockSelection(view: EditorView): boolean {
+  const r = selectedRange(view);
+  if (!r) return false;
   const { doc } = view.state;
-  const $p = doc.resolve(Math.max(0, Math.min(pos, doc.content.size)));
-  if ($p.depth > 0) return { from: $p.before(1), to: $p.after(1) };
-  const after = doc.childAfter($p.pos);
-  if (after.node) return { from: after.offset, to: after.offset + after.node.nodeSize };
-  const before = doc.childBefore($p.pos);
-  return before.node ? { from: before.offset, to: before.offset + before.node.nodeSize } : null;
+  const from = Math.max(0, Math.min(r.from, doc.content.size));
+  const to = Math.max(from, Math.min(r.to, doc.content.size));
+  let firstTextPos = -1;
+  let lastTextPos = -1;
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (node.isTextblock) {
+      const start = pos + 1;
+      const end = pos + node.nodeSize - 1;
+      if (firstTextPos < 0) firstTextPos = start;
+      lastTextPos = end;
+      return false;
+    }
+    return true;
+  });
+  if (firstTextPos < 0 || lastTextPos < firstTextPos) return false;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, firstTextPos, lastTextPos)).setMeta(blockSelectKey, null));
+  return true;
 }
 
 export const BlockSelect = Extension.create({
@@ -33,53 +49,6 @@ export const BlockSelect = Extension.create({
   // Before the editor's own keys, so Delete removes the selected blocks rather than a letter.
   priority: 1000,
   addProseMirrorPlugins() {
-    // A drag that starts in the text and reaches another block selects whole blocks (as in Notion);
-    // while it lasts, the text selection the browser keeps changing does not end it.
-    let crossing = false;
-    // Bumped by every click and key: the selection a finished drag sets a moment later is not set
-    // once the person has clicked or typed elsewhere (or a paste would land where the drag was).
-    let gesture = 0;
-    const startCrossing = (view: EditorView, event: MouseEvent) => {
-      if (event.button !== 0 || event.shiftKey || !view.editable) return;
-      const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
-      const first = at && blockAt(view, at.pos);
-      if (!first) return;
-      const move = (e: MouseEvent) => {
-        const here = view.posAtCoords({ left: e.clientX, top: e.clientY });
-        // Past the end of the text: the last block.
-        const block = here
-          ? blockAt(view, here.pos)
-          : e.clientY > view.dom.getBoundingClientRect().bottom
-            ? blockAt(view, view.state.doc.content.size)
-            : null;
-        if (!block || (!crossing && block.from === first.from)) return;
-        if (!crossing) {
-          crossing = true;
-          view.dom.classList.add('is-block-dragging');
-        }
-        window.getSelection()?.removeAllRanges();
-        const range = { from: Math.min(first.from, block.from), to: Math.max(first.to, block.to) };
-        const cur = blockSelectKey.getState(view.state);
-        if (!cur || cur.from !== range.from || cur.to !== range.to) view.dispatch(view.state.tr.setMeta(blockSelectKey, range));
-      };
-      const up = () => {
-        window.removeEventListener('mousemove', move);
-        window.removeEventListener('mouseup', up);
-        if (!crossing) return;
-        const range = blockSelectKey.getState(view.state);
-        crossing = false;
-        view.dom.classList.remove('is-block-dragging');
-        const at = gesture;
-        // After the browser's last word on the selection.
-        setTimeout(() => {
-          if (!range || gesture !== at) return;
-          const tr = view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(range.from + 1))).setMeta(blockSelectKey, range);
-          view.dispatch(tr);
-        });
-      };
-      window.addEventListener('mousemove', move);
-      window.addEventListener('mouseup', up);
-    };
     return [
       new Plugin<Range | null>({
         key: blockSelectKey,
@@ -89,9 +58,7 @@ export const BlockSelect = Extension.create({
             const meta = tr.getMeta(blockSelectKey) as Range | null | undefined;
             if (meta !== undefined) return meta;
             if (!value) return null;
-            if (tr.docChanged) return null;
-            // Any cursor move ends it, except the browser's own while a drag crosses blocks.
-            if (tr.selectionSet && !crossing) return null;
+            if (tr.docChanged || tr.selectionSet) return null;
             return value;
           },
         },
@@ -107,8 +74,6 @@ export const BlockSelect = Extension.create({
             return DecorationSet.create(state.doc, decos);
           },
           handleKeyDown(view, event) {
-            const keeps = MODIFIER_KEYS.has(event.key) || ((event.metaKey || event.ctrlKey) && ['c', 'x', 'a'].includes(event.key.toLowerCase()));
-            if (!keeps) gesture++;
             const r = selectedRange(view);
             if (!r) return false;
             if (event.key === 'Backspace' || event.key === 'Delete') {
@@ -119,20 +84,21 @@ export const BlockSelect = Extension.create({
               view.dispatch(view.state.tr.setMeta(blockSelectKey, null));
               return true;
             }
-            // Copy and cut go through the clipboard events below; any other key ends the selection.
-            // Ctrl, ⌘, Shift and Alt pressed on their own (the first half of Ctrl+C) keep it.
+            // Copy and cut go through the clipboard events below; Ctrl, ⌘, Shift and Alt on their own keep it.
             if (MODIFIER_KEYS.has(event.key)) return false;
             if ((event.metaKey || event.ctrlKey) && ['c', 'x', 'a'].includes(event.key.toLowerCase())) return false;
+            if ((event.metaKey || event.ctrlKey) && !['v', 'z', 'y'].includes(event.key.toLowerCase())) {
+              expandBlockSelection(view);
+              return false;
+            }
             view.dispatch(view.state.tr.setMeta(blockSelectKey, null));
             return false;
           },
           handleDOMEvents: {
             copy: (view, event) => copyBlocks(view, event, false),
             cut: (view, event) => copyBlocks(view, event, true),
-            mousedown: (view, event) => {
-              gesture++;
+            mousedown: (view) => {
               if (selectedRange(view)) view.dispatch(view.state.tr.setMeta(blockSelectKey, null));
-              startCrossing(view, event);
               return false;
             },
           },

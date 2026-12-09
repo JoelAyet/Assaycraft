@@ -2046,14 +2046,6 @@ body.is-marquee * {
   border-radius: 4px;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
-/* A drag from the text into another block selects blocks, not ragged lines of text. */
-.gc-prose.is-block-dragging,
-.gc-prose.is-block-dragging * {
-  user-select: none;
-}
-.gc-prose.is-block-dragging ::selection {
-  background: transparent;
-}
 
 /* ───────── The page's index, at its right edge (computers) ───────── */
 .gc-doc-body {
