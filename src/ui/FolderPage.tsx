@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Folder, FolderPlus, MoreHorizontal, Pencil, Trash2, ChevronRight } from 'lucide-react';
 import { navigate, toast, useNotebook } from '../notebook/store';
-import { LAYOUT, type DocMeta } from '../notebook/model';
+import { LAYOUT, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
 import { createFolder, renameFolder, trashFolder } from '../notebook/actions';
 import { openNewEntryDialog } from './NewEntryDialog';
 import { MenuButton, confirmDialog, openContextMenu, promptDialog, type MenuItemSpec } from './overlay';
@@ -195,7 +195,9 @@ export function FolderPage({ path }: { path: string }) {
             <tbody>
               {rows.map((d) => (
                 <tr key={d.path} onClick={() => navigate({ name: 'doc', path: d.path })} onContextMenu={(e) => openContextMenu(e, entryMenu(d))}>
-                  <td className="col-id">{d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">Planned</span>}</td>
+                  <td className="col-id">
+                    {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">{unnumberedEntryLabel(d)}</span>}
+                  </td>
                   <td className="col-title">{d.title}</td>
                   <td className="col-status">
                     <StatusPill status={statusOf(statuses, d.status)} />

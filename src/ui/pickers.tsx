@@ -4,7 +4,7 @@ import { BookMarked, BookOpen, CheckSquare, FileText, Link2, Plus, Blocks, Searc
 import { Dialog, openDialog } from './overlay';
 import { useNotebook } from '../notebook/store';
 import { materializeTemplate, templateVariables } from '../notebook/actions';
-import { PROTOCOL_STATUSES, type DocMeta } from '../notebook/model';
+import { PROTOCOL_STATUSES, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
 import type { DocContextValue } from '../editor/context';
 import type { TemplateVariable } from '../templates/engine';
 import { relative } from '../lib/path';
@@ -57,7 +57,8 @@ function useFilter<T extends DocMeta>(items: T[], q: string) {
     const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!terms.length) return items;
     return items.filter((d) => {
-      const hay = `${d.id} ${d.title} ${d.tags.join(' ')} ${d.description ?? ''} ${refWords(d)}`.toLowerCase();
+      const badge = !d.id && d.kind === 'entry' ? unnumberedEntryLabel(d) : '';
+      const hay = `${d.id} ${badge} ${d.title} ${d.tags.join(' ')} ${d.description ?? ''} ${refWords(d)}`.toLowerCase();
       return terms.every((t) => hay.includes(t));
     });
   }, [items, q]);
@@ -300,7 +301,12 @@ export function EntryPicker({
             {pickerIcon(d)}
             <span className="gc-picker-main">
               <span className="gc-picker-title">
-                {d.id && <span className="id-chip">{d.id}</span>} <span className="gc-picker-name">{d.title}</span>
+                {d.id ? (
+                  <span className="id-chip">{d.id}</span>
+                ) : (
+                  d.kind === 'entry' && <span className="id-chip is-planned">{unnumberedEntryLabel(d)}</span>
+                )}{' '}
+                <span className="gc-picker-name">{d.title}</span>
               </span>
               <span className="gc-picker-desc">{pickerDesc(d)}</span>
             </span>

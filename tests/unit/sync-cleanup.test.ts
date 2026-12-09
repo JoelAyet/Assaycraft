@@ -14,7 +14,7 @@ import {
   trashDoc,
   trashSyncCopies,
 } from '../../src/notebook/actions';
-import { getState } from '../../src/notebook/store';
+import { getState, navigate, setState } from '../../src/notebook/store';
 import { historyPathFor } from '../../src/history/store';
 import { fingerprint } from '../../src/sync/crypto';
 
@@ -155,5 +155,30 @@ describe('moved/trashed detection and lossless duplicate cleanup', () => {
     await trashDoc(sibling, { quiet: true });
     expect(await v.exists(sibling)).toBe(false);
     expect(await v.readText('Projects/attachments/EXP-0001/a.png')).toBe('A');
+  });
+
+  it('redirects open route and peek panels from the discarded duplicate to the kept entry', async () => {
+    const v = new MemVault();
+    const keepPath = 'Projects/Plan B.md';
+    const discardPath = 'Projects/Plan B (2).md';
+    const otherKeep = 'Projects/Plan C.md';
+    const otherDiscard = 'Projects/Plan C (2).md';
+    await v.write(keepPath, '---\ntitle: Plan B\nkind: entry\nstatus: planned\n---\n\nOriginal\n');
+    await v.write(discardPath, '---\ntitle: Plan B\nkind: entry\nstatus: planned\n---\n\nDuplicate copy notes\n');
+    await v.write(otherKeep, '---\ntitle: Plan C\nkind: entry\nstatus: planned\n---\n\nOriginal C\n');
+    await v.write(otherDiscard, '---\ntitle: Plan C\nkind: entry\nstatus: planned\n---\n\nCopy C notes\n');
+    await openNotebook(v, { seed: false });
+
+    navigate({ name: 'doc', path: discardPath });
+    expect(getState().route).toEqual({ name: 'doc', path: discardPath });
+    await keepOneDuplicate(keepPath, discardPath);
+    expect(getState().route).toEqual({ name: 'doc', path: keepPath });
+
+    // When another page (e.g. Connect phone) is open with the duplicate in the peek panel, peek redirects too.
+    navigate({ name: 'phone' });
+    setState({ peek: otherDiscard });
+    await keepOneDuplicate(otherKeep, otherDiscard);
+    expect(getState().route).toEqual({ name: 'phone' });
+    expect(getState().peek).toBe(otherKeep);
   });
 });

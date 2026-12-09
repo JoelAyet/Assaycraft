@@ -56,7 +56,7 @@ import {
   templateVariables,
   trashDoc,
 } from '../notebook/actions';
-import { isPlannedEntry, LAYOUT, PRIORITIES, backlinksOf, boardCards, cardNoun, type DocMeta } from '../notebook/model';
+import { isPlannedEntry, LAYOUT, PRIORITIES, backlinksOf, boardCards, cardNoun, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
 import { Backlinks, LinkedProtocols, ProtocolProps, newEntryWithProtocol, openReleaseDialog } from './protocols';
 import { SourcePane, closeSourcePane, openSourcePane, useSourcePane } from './PdfView';
 import { MenuButton, confirmDialog, openDialog, promptDialog, type MenuItemSpec } from './overlay';
@@ -123,7 +123,7 @@ function EntryProps({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }) {
           options={statuses}
           value={meta.status}
           onChange={(status) => {
-            if (!meta.id && status !== 'planned') {
+            if (!meta.id && status !== 'planned' && status !== 'cancelled') {
               void startPlannedExperiment(p, { status }).then((finalPath) => {
                 if (finalPath && status === 'failed') {
                   const started = useNotebook.getState().docs[finalPath];
@@ -751,7 +751,7 @@ export function DocHeader({ meta, readOnly, compact }: { meta: DocMeta; readOnly
     <header className={`gc-doc-header ${compact ? 'is-compact' : ''}`}>
       <div className="gc-doc-kicker">
         {meta.kind === 'entry' && !meta.id ? (
-          <span className="id-chip is-planned">Planned</span>
+          <span className="id-chip is-planned">{unnumberedEntryLabel(meta)}</span>
         ) : (
           meta.id && meta.kind !== 'template' && meta.kind !== 'subtemplate' && meta.kind !== 'note' && <span className="id-chip">{meta.id}</span>
         )}

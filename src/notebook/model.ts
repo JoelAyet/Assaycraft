@@ -387,6 +387,11 @@ export function isPlannedEntry(meta: Pick<DocMeta, 'kind' | 'id' | 'status'>): b
   );
 }
 
+/** Badge text for an unnumbered experiment entry (`!meta.id`): `'Cancelled'` when cancelled, otherwise `'Planned'`. */
+export function unnumberedEntryLabel(meta: Pick<DocMeta, 'status'>): string {
+  return meta.status === 'cancelled' ? 'Cancelled' : 'Planned';
+}
+
 /** Calendar span of a doc, as YYYY-MM-DD strings (null when it has no date). */
 export function docSpan(meta: DocMeta): { start: string; end: string } | null {
   if (meta.kind === 'entry') {
