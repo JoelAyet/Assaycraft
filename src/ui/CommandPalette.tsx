@@ -23,9 +23,10 @@ import {
   Sparkles,
   Trash2,
   Smartphone,
+  X,
 } from 'lucide-react';
 import { syncSupported } from '../sync/manager';
-import { BUILTIN_EXPERIMENTS_BOARD, navigate, openPeek, setState, useNotebook } from '../notebook/store';
+import { BUILTIN_EXPERIMENTS_BOARD, closeAllTabs, closeTab, isTabbableDoc, navigate, openPeek, setState, useNotebook } from '../notebook/store';
 import { boardCards, cardNoun, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
 import { startTour } from './Tour';
 import { openWhatsNew } from './WhatsNew';
@@ -101,6 +102,8 @@ function openDoc(d: DocMeta) {
 
 function Palette({ close }: { close: () => void }) {
   const docs = useNotebook((s) => s.docs);
+  const route = useNotebook((s) => s.route);
+  const openTabs = useNotebook((s) => s.openTabs);
   const [q, setQ] = useState('');
   const [index, setIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -108,6 +111,7 @@ function Palette({ close }: { close: () => void }) {
   const boxRef = useRef<HTMLDivElement>(null);
   useModalFocus(backdropRef, boxRef);
   const boards = Object.values(docs).filter((d) => d.kind === 'board');
+  const activeTab = route.name === 'doc' && openTabs.includes(route.path) && isTabbableDoc(route.path, docs) ? route.path : null;
 
   const actions: Result[] = useMemo(
     () => [
@@ -136,6 +140,18 @@ function Palette({ close }: { close: () => void }) {
         run: () => void createCard(dirname(b.path), { open: true }),
       })),
       { key: 'a:home', icon: <Home />, title: 'Go to Home', run: () => navigate({ name: 'home' }) },
+      ...(activeTab ? [{ key: 'a:closetab', icon: <X />, title: 'Close current tab', run: () => closeTab(activeTab) }] : []),
+      ...(openTabs.length > 0
+        ? [
+            {
+              key: 'a:closealltabs',
+              icon: <X />,
+              title: 'Close all tabs',
+              sub: 'Close open tabs and return to Home',
+              run: () => closeAllTabs(),
+            },
+          ]
+        : []),
       { key: 'a:tour', icon: <Compass />, title: 'Take the tour', sub: 'Where things are, in a minute', run: startTour },
       { key: 'a:whatsnew', icon: <Sparkles />, title: 'What’s new', sub: '3D Virtual Freezers & /result Gel / Blot figures', run: openWhatsNew },
       { key: 'a:cal', icon: <CalendarDays />, title: 'Go to Calendar', run: () => navigate({ name: 'calendar' }) },
@@ -164,7 +180,7 @@ function Palette({ close }: { close: () => void }) {
         : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [boards.length],
+    [boards.length, activeTab, openTabs.length],
   );
 
   const results = useMemo<Result[]>(() => {

@@ -55,6 +55,8 @@ export interface NotebookState {
   trash: TrashItem[];
   /** Stable React keys for open docs, so renaming a file does not remount its editor. */
   docKeys: Record<string, string>;
+  /** Vault paths of currently open document tabs, in display order. */
+  openTabs: string[];
   route: Route;
   loading: boolean;
   /** The notebook currently being opened (shown on Welcome with a Stop button if opening takes a moment). */
@@ -135,6 +137,7 @@ export const useNotebook = create<NotebookState>(() => ({
   folders: [],
   trash: [],
   docKeys: {},
+  openTabs: [],
   route: { name: 'home' },
   loading: false,
   opening: null,
@@ -219,16 +222,147 @@ export function hashToRoute(hash: string): Route {
   }
 }
 
+const TAB_STORAGE_PREFIX = 'assaycraft:tabs:';
+
+function tabStorageKey(vaultId: string): string {
+  return `${TAB_STORAGE_PREFIX}${vaultId}`;
+}
+
+export function isTabbableDoc(path: string, docs: Record<string, DocMeta> = getState().docs): boolean {
+  const meta = docs[path];
+  if (!meta) return false;
+  return meta.kind !== 'stocks' && meta.kind !== 'board';
+}
+
+export function withTabForRoute(openTabs: string[], route: Route, docs: Record<string, DocMeta>): string[] {
+  if (route.name !== 'doc') return openTabs;
+  if (!isTabbableDoc(route.path, docs)) return openTabs;
+  if (openTabs.includes(route.path)) return openTabs;
+  return [...openTabs, route.path];
+}
+
+export function loadStoredTabs(vaultId: string): string[] {
+  try {
+    if (typeof sessionStorage === 'undefined') return [];
+    const raw = sessionStorage.getItem(tabStorageKey(vaultId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function clearStoredTabs(vaultId: string): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.removeItem(tabStorageKey(vaultId));
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+}
+
+function persistTabs(vaultId: string, openTabs: string[]): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    if (openTabs.length === 0) sessionStorage.removeItem(tabStorageKey(vaultId));
+    else sessionStorage.setItem(tabStorageKey(vaultId), JSON.stringify(openTabs));
+  } catch {
+    // Ignore quota / security errors.
+  }
+}
+
+useNotebook.subscribe((state, prev) => {
+  if (!state.vault) return;
+  if (state.openTabs !== prev.openTabs || state.vault.id !== prev.vault?.id) {
+    persistTabs(state.vault.id, state.openTabs);
+  }
+});
+
+export function openInNewTab(path: string, activate = false) {
+  const { docs, openTabs } = getState();
+  if (activate) {
+    navigate({ name: 'doc', path });
+    return;
+  }
+  if (!isTabbableDoc(path, docs)) return;
+  if (!openTabs.includes(path)) {
+    setState({ openTabs: [...openTabs, path] });
+  }
+}
+
+export function closeTab(path: string) {
+  const { openTabs, route } = getState();
+  const idx = openTabs.indexOf(path);
+  if (idx === -1) return;
+  const nextTabs = openTabs.filter((p) => p !== path);
+  setState({ openTabs: nextTabs });
+  if (nextTabs.length === 0) {
+    if (route.name !== 'home') navigate({ name: 'home' });
+    return;
+  }
+  if (route.name === 'doc' && route.path === path) {
+    const nextPath = nextTabs[Math.min(idx, nextTabs.length - 1)];
+    navigate({ name: 'doc', path: nextPath });
+  }
+}
+
+export function closeOtherTabs(path: string) {
+  const { openTabs, docs, route } = getState();
+  if (!openTabs.includes(path) && !isTabbableDoc(path, docs)) return;
+  setState({ openTabs: [path] });
+  if (route.name === 'doc' && route.path !== path && isTabbableDoc(route.path, docs)) {
+    navigate({ name: 'doc', path });
+  }
+}
+
+export function closeTabsToRight(path: string) {
+  const { openTabs, docs, route } = getState();
+  const idx = openTabs.indexOf(path);
+  if (idx === -1 || idx === openTabs.length - 1) return;
+  const nextTabs = openTabs.slice(0, idx + 1);
+  setState({ openTabs: nextTabs });
+  if (route.name === 'doc' && !nextTabs.includes(route.path) && isTabbableDoc(route.path, docs)) {
+    navigate({ name: 'doc', path });
+  }
+}
+
+export function closeAllTabs() {
+  const { openTabs, route } = getState();
+  if (openTabs.length === 0) {
+    if (route.name === 'doc' && isTabbableDoc(route.path)) navigate({ name: 'home' });
+    return;
+  }
+  setState({ openTabs: [] });
+  if (route.name !== 'home') {
+    navigate({ name: 'home' });
+  }
+}
+
+export function reorderTabs(fromIndex: number, toIndex: number) {
+  const { openTabs } = getState();
+  if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= openTabs.length || toIndex >= openTabs.length) {
+    return;
+  }
+  const next = [...openTabs];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  setState({ openTabs: next });
+}
+
 export function navigate(route: Route, opts: { replace?: boolean } = {}) {
   // Going to a page closes a panel over it; a note docked beside it stays, unless it is that page.
-  const { peek, peekSplit } = getState();
+  const { peek, peekSplit, openTabs, docs } = getState();
   const docked = !!peek && peek === peekSplit;
   const keep = route.name !== 'doc' || (docked && route.path !== peek);
-  setState({ route, peek: keep ? peek : null, peekSplit: keep ? peekSplit : null, navOpen: false });
+  const nextTabs = withTabForRoute(openTabs, route, docs);
+  setState({ route, openTabs: nextTabs, peek: keep ? peek : null, peekSplit: keep ? peekSplit : null, navOpen: false });
   const hash = routeToHash(route);
-  if (location.hash !== hash) {
-    if (opts.replace) history.replaceState(null, '', hash);
-    else history.pushState(null, '', hash);
+  if (typeof location !== 'undefined' && location.hash !== hash) {
+    if (typeof history !== 'undefined') {
+      if (opts.replace) history.replaceState(null, '', hash);
+      else history.pushState(null, '', hash);
+    }
   }
 }
 
@@ -240,12 +374,13 @@ export function openPeek(path: string, split = false) {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('popstate', () => {
-    const { vault, peek, peekSplit } = getState();
+    const { vault, peek, peekSplit, openTabs, docs } = getState();
     if (!vault) return;
     const route = hashToRoute(location.hash);
     const docked = !!peek && peek === peekSplit;
     const keep = route.name !== 'doc' || (docked && route.path !== peek);
-    setState({ route, peek: keep ? peek : null, peekSplit: keep ? peekSplit : null, navOpen: false });
+    const nextTabs = withTabForRoute(openTabs, route, docs);
+    setState({ route, openTabs: nextTabs, peek: keep ? peek : null, peekSplit: keep ? peekSplit : null, navOpen: false });
   });
 }
 

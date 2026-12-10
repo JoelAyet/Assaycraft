@@ -58,7 +58,20 @@ import {
   type Revision,
   type StatusOption,
 } from './model';
-import { defaultConfig, getState, hashToRoute, navigate, openPeek, setState, toast, type SaveState } from './store';
+import {
+  clearStoredTabs,
+  defaultConfig,
+  getState,
+  hashToRoute,
+  isTabbableDoc,
+  loadStoredTabs,
+  navigate,
+  openPeek,
+  setState,
+  toast,
+  withTabForRoute,
+  type SaveState,
+} from './store';
 import { FIGURE_SRC } from '../pdf/types';
 import type { ConvertedPdf } from '../pdf/convert';
 import { bodyFacts } from './text';
@@ -324,7 +337,10 @@ export async function openNotebook(opened: Vault, opts: { seed?: boolean; gen?: 
     };
     const [{ docs, folders }] = await Promise.all([scanVault(v, created ? {} : (cached?.docs ?? {})), loadLegacyAndActivity()]);
     if (aborted()) return false;
-    setState({ vault: v, config, docs, folders, trash: [], docKeys: {}, loading: false, opening: null, route: hashToRoute(location.hash) });
+    const initialRoute = hashToRoute(typeof location !== 'undefined' ? location.hash : '');
+    const restoredTabs = created ? [] : loadStoredTabs(v.id).filter((p, i, arr) => arr.indexOf(p) === i && isTabbableDoc(p, docs));
+    const openTabs = withTabForRoute(restoredTabs, initialRoute, docs);
+    setState({ vault: v, config, docs, folders, trash: [], docKeys: {}, openTabs, loading: false, opening: null, route: initialRoute });
     // Load the trash and persist the refreshed metadata index in the background so the UI opens immediately.
     void loadTrash();
     persistMetaCache(v, docs, unicodeNames);
@@ -387,13 +403,16 @@ export async function closeNotebook(opts: { discard?: boolean } = {}) {
   clearExternalCalendars();
   useResolvedPages.setState({ list: [] });
   await loadActivity(null);
-  getState().vault?.close?.();
+  const closingVault = getState().vault;
+  if (opts.discard && closingVault) clearStoredTabs(closingVault.id);
+  closingVault?.close?.();
   setState({
     vault: null,
     docs: {},
     folders: [],
     trash: [],
     docKeys: {},
+    openTabs: [],
     route: { name: 'home' },
     peek: null,
     peekSplit: null,
@@ -430,7 +449,7 @@ export function rescan(): Promise<void> {
       // (the store is ahead of the disk; the file says what it said before them).
       for (const p of Object.keys(latest)) if (!before[p] && !docs[p]) docs[p] = latest[p];
       for (const p of new Set([...pending.keys(), ...chains.keys(), ...failedWrites, ...metaDirty.keys()])) if (latest[p]) docs[p] = latest[p];
-      setState({ docs, folders });
+      setState((s) => ({ docs, folders, openTabs: s.openTabs.filter((p) => isTabbableDoc(p, docs)) }));
       persistMetaCache(v, docs);
       await loadTrash();
       for (const [path, listener] of externalListeners) {
@@ -452,14 +471,24 @@ export function rescan(): Promise<void> {
 // ───────────────────────────── read / write ─────────────────────────────
 
 export async function readDoc(path: string): Promise<{ meta: DocMeta; body: string }> {
+  if (pending.has(path)) await flushWrite(path);
+  const inFlight = chains.get(path);
+  if (inFlight) await inFlight.catch(() => undefined);
   const v = vault();
   // The date first: a file written in between (by the other device) then reads as changed, and reloads.
   const stat = await v.stat(path);
+  const preReadPending = unsavedBodies.get(path);
   const text = await v.readText(path);
-  const { data, body } = splitFrontMatter(text);
+  const { data, body: diskBody } = splitFrontMatter(text);
+  const body = unsavedBodies.get(path) ?? preReadPending ?? diskBody;
   const kind = kindForPath(path, data.kind) ?? 'entry';
   const fallback = kind === 'board' ? basename(dirname(path)) : stem(path).replace(/^[A-Z]{1,6}-\d+\s+/, '');
-  const meta: DocMeta = { ...metaFromFrontMatter(path, kind, data, fallback), mtime: stat?.lastModified ?? 0, ...bodyFacts(body, kind) };
+  const dirtyMeta = unsavedBodies.has(path) || metaDirty.has(path) ? getState().docs[path] : undefined;
+  const meta: DocMeta = {
+    ...(dirtyMeta ?? metaFromFrontMatter(path, kind, data, fallback)),
+    mtime: stat?.lastModified ?? 0,
+    ...bodyFacts(body, kind),
+  };
   lastWritten.set(path, meta.mtime);
   return { meta, body };
 }
@@ -2038,10 +2067,11 @@ function replaceDocPath(from: string, to: string) {
     if (meta) docs[to] = { ...meta, path: to };
     const docKeys = { ...s.docKeys, [to]: s.docKeys[from] ?? from };
     delete docKeys[from];
+    const openTabs = s.openTabs.map((p) => (p === from ? to : p)).filter((p, i, arr) => arr.indexOf(p) === i);
     const route = (s.route.name === 'doc' && s.route.path === from ? { name: 'doc', path: to } : s.route) as typeof s.route;
     const peek = s.peek === from ? to : s.peek;
     const peekSplit = s.peekSplit === from ? to : s.peekSplit;
-    return { docs, docKeys, route, peek, peekSplit };
+    return { docs, docKeys, openTabs, route, peek, peekSplit };
   });
   rekeyOpenDoc(from, to);
   if (timer) scheduleWrite(to);
@@ -2172,14 +2202,21 @@ export async function trashDoc(path: string, opts: { quiet?: boolean } = {}) {
   await updateTrashIndex((items) => [...items, record]);
   await serialized(path, () => moveFile(v, path, join(TRASH_DIR, name)));
   if (hadAtt) await moveDir(v, att, join(TRASH_DIR, attName));
+  const closedIdx = getState().openTabs.indexOf(path);
   setState((s) => {
     const docs = { ...s.docs };
     delete docs[path];
-    return { docs, peek: s.peek === path ? null : s.peek, peekSplit: s.peekSplit === path ? null : s.peekSplit };
+    const openTabs = s.openTabs.filter((p) => p !== path);
+    return { docs, openTabs, peek: s.peek === path ? null : s.peek, peekSplit: s.peekSplit === path ? null : s.peekSplit };
   });
   await loadTrash();
   const st = getState();
-  if (st.route.name === 'doc' && st.route.path === path) navigate({ name: 'home' }, { replace: true });
+  if (st.openTabs.length === 0 && ((st.route.name === 'doc' && st.route.path === path) || closedIdx !== -1)) {
+    if (st.route.name !== 'home') navigate({ name: 'home' }, { replace: true });
+  } else if (st.route.name === 'doc' && st.route.path === path) {
+    const nextPath = closedIdx >= 0 && st.openTabs.length > 0 ? st.openTabs[Math.min(closedIdx, st.openTabs.length - 1)] : undefined;
+    navigate(nextPath ? { name: 'doc', path: nextPath } : { name: 'home' }, { replace: true });
+  }
   if (!opts.quiet) toast(`Moved “${meta.title}” to the trash`, 'info', { label: 'Undo', run: () => void restoreFromTrash(record, { quiet: true }) });
   return record;
 }
@@ -2276,7 +2313,8 @@ export async function renameFolder(path: string, name: string): Promise<string> 
       delete docKeys[from];
     }
     const remapOpt = (p: string | null) => (p && isInside(p, path) ? remap(p) : p);
-    return { docKeys, peek: remapOpt(s.peek), peekSplit: remapOpt(s.peekSplit) };
+    const openTabs = s.openTabs.map((p) => (isInside(p, path) ? remap(p) : p)).filter((p, i, arr) => arr.indexOf(p) === i);
+    return { docKeys, openTabs, peek: remapOpt(s.peek), peekSplit: remapOpt(s.peekSplit) };
   });
   await rescan();
   const r = getState().route;
@@ -2299,13 +2337,27 @@ export async function trashFolder(path: string): Promise<boolean> {
   const record: TrashRecord = { name, kind: 'folder', from: path, title: board?.title ?? basename(path), deleted: localIso() };
   await updateTrashIndex((items) => [...items, record]);
   await moveDir(v, path, join(TRASH_DIR, name));
+  const prevTabs = getState().openTabs;
   setState((s) => ({
+    openTabs: s.openTabs.filter((p) => !isInside(p, path)),
     peek: s.peek && isInside(s.peek, path) ? null : s.peek,
     peekSplit: s.peekSplit && isInside(s.peekSplit, path) ? null : s.peekSplit,
   }));
   await rescan();
-  const r = getState().route;
-  if ((r.name === 'folder' || r.name === 'board' || r.name === 'doc') && isInside(r.path, path)) navigate({ name: 'home' }, { replace: true });
+  const st = getState();
+  const r = st.route;
+  const closedAnyTab = prevTabs.some((p) => isInside(p, path));
+  if (st.openTabs.length === 0 && closedAnyTab) {
+    if (r.name !== 'home') navigate({ name: 'home' }, { replace: true });
+  } else if ((r.name === 'folder' || r.name === 'board' || r.name === 'doc') && isInside(r.path, path)) {
+    if (r.name === 'doc' && st.openTabs.length > 0) {
+      const removedIdx = prevTabs.indexOf(r.path);
+      const nextPath = st.openTabs[Math.min(Math.max(0, removedIdx), st.openTabs.length - 1)];
+      navigate({ name: 'doc', path: nextPath }, { replace: true });
+    } else {
+      navigate({ name: 'home' }, { replace: true });
+    }
+  }
   toast(`Moved ${board ? 'board' : 'folder'} “${record.title}” to the trash`, 'info', {
     label: 'Undo',
     run: () => void restoreFromTrash(record, { quiet: true }),
@@ -2961,13 +3013,23 @@ export async function trashSyncCopies(copies: SyncCopy[]): Promise<number> {
     if (attachments) await moveDir(v, copyAtt, join(TRASH_DIR, attachments.name));
     moved++;
   }
-  await rescan();
   const redirect = new Map<string, string>();
   const trashed = new Set<string>();
   for (const { copy, original } of copies) {
     trashed.add(copy);
     if (original) redirect.set(copy, original);
   }
+  const closedOpenTabs = getState().openTabs.some((p) => trashed.has(p));
+  setState((s) => ({
+    openTabs: s.openTabs
+      .map((p) => {
+        if (!trashed.has(p)) return p;
+        const dest = redirect.get(p);
+        return dest && isTabbableDoc(dest, s.docs) ? dest : null;
+      })
+      .filter((p, i, arr): p is string => !!p && arr.indexOf(p) === i),
+  }));
+  await rescan();
   const st = getState();
   const resolveKept = (p: string | null): string | null => {
     if (!p || !trashed.has(p)) return p;
@@ -2982,7 +3044,10 @@ export async function trashSyncCopies(copies: SyncCopy[]): Promise<number> {
   if (st.route.name === 'doc' && trashed.has(st.route.path)) {
     const dest = redirect.get(st.route.path);
     if (dest && st.docs[dest]) navigate({ name: 'doc', path: dest }, { replace: true });
+    else if (st.openTabs.length > 0) navigate({ name: 'doc', path: st.openTabs[0] }, { replace: true });
     else navigate({ name: 'home' }, { replace: true });
+  } else if (closedOpenTabs && st.openTabs.length === 0 && st.route.name !== 'home') {
+    navigate({ name: 'home' }, { replace: true });
   }
   return moved;
 }

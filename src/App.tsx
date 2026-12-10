@@ -4,6 +4,7 @@ import { dismissToast, getState, navigate, setState, toast, useNotebook, type Ac
 import { beginOpening, finishOpening, flushAllWrites, hasPendingWrites, isOpenCurrent, openNotebook, rescan } from './notebook/actions';
 import { listKnownNotebooks, reopenNotebook } from './fs/registry';
 import { Sidebar } from './ui/Sidebar';
+import { TabBar } from './ui/TabBar';
 const Welcome = lazy(() => import('./ui/Welcome').then((m) => ({ default: m.Welcome })));
 import { HomePage } from './ui/HomePage';
 const DocPage = lazy(() => import('./ui/DocPage').then((m) => ({ default: m.DocPage })));
@@ -165,10 +166,13 @@ function Shell() {
       <Sidebar />
       {navOpen && <div className="gc-nav-backdrop" onClick={() => setState({ navOpen: false })} aria-hidden="true" />}
       {/* Behind the phone's open menu, the page cannot be reached. */}
-      <main className="gc-main" key={route.name === 'doc' ? 'doc' : route.name} inert={navOpen || undefined}>
-        <Suspense fallback={<div className="gc-page gc-page-loading" />}>
-          <Page />
-        </Suspense>
+      <main className="gc-main" inert={navOpen || undefined}>
+        <TabBar />
+        <div className="gc-page-slot" key={route.name === 'doc' ? 'doc' : route.name}>
+          <Suspense fallback={<div className="gc-page gc-page-loading" />}>
+            <Page />
+          </Suspense>
+        </div>
       </main>
       <Suspense fallback={null}>
         <CardPeek />
