@@ -2,8 +2,13 @@
  * Reads the cells of an Excel workbook (.xlsx, .xlsm) for a preview: sheet names, and each
  * sheet's values as text, the way Excel shows them (dates as dates, percentages as %, formulas
  * by their last result). Formatting, charts and pictures are left out.
+ *
+ * Also provides merged-range-aware workbook & CSV/TSV extraction (`parseXlsx`,
+ * `readSpreadsheetFiles`) for importing freezers and stock inventories.
  */
 import { strFromU8, unzipSync } from 'fflate';
+import { parseDelimited, sniffDelimiter } from '../sheet/tsv';
+import { stem } from './path';
 
 export interface XlsxSheet {
   name: string;
@@ -20,6 +25,21 @@ export interface XlsxSheet {
 export interface XlsxBook {
   sheets: { name: string }[];
   read(index: number): XlsxSheet;
+}
+
+export interface MergeRange {
+  r1: number;
+  c1: number;
+  r2: number;
+  c2: number;
+}
+
+export interface WorkbookSheet {
+  name: string;
+  fileName: string;
+  hidden?: boolean;
+  grid: string[][];
+  merges: MergeRange[];
 }
 
 export const XLSX_MAX_ROWS = 5000;
@@ -51,7 +71,7 @@ function richText(el: Element): string {
     let p = t.parentElement;
     let phonetic = false;
     while (p && p !== el) {
-      if (p.localName === 'rPh') phonetic = true;
+      if (p.localName === 'rPh' || p.localName === 'phoneticPr') phonetic = true;
       p = p.parentElement;
     }
     if (!phonetic) out += t.textContent ?? '';
@@ -247,4 +267,241 @@ export function openXlsx(data: Uint8Array): XlsxBook {
   };
 
   return { sheets: sheets.map((s) => ({ name: s.name })), read };
+}
+
+const cleanCell = (s: string): string =>
+  s
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    .trim();
+
+function parseOptionalXml(xmlText: string): Document | null {
+  if (!xmlText) return null;
+  const cleaned = xmlText.replace(/^\uFEFF/, '');
+  const doc = new DOMParser().parseFromString(cleaned, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) return null;
+  return doc;
+}
+
+function childrenByLocal(parent: Element | Document, name: string): Element[] {
+  const out: Element[] = [];
+  for (let i = 0; i < parent.children.length; i++) {
+    const ch = parent.children[i];
+    if (ch.localName === name) out.push(ch);
+  }
+  return out;
+}
+
+function resolveWorkbookTarget(target: string): string {
+  let clean = target.replace(/\\/g, '/').trim();
+  if (clean.startsWith('/')) clean = clean.slice(1);
+  else if (!clean.startsWith('xl/')) clean = `xl/${clean.replace(/^\.\//, '')}`;
+  const parts: string[] = [];
+  for (const seg of clean.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') parts.pop();
+    else parts.push(seg);
+  }
+  return parts.join('/').toLowerCase();
+}
+
+/**
+ * Parses all sheets of an `.xlsx` / `.xlsm` workbook as normalized grids plus merged cell ranges,
+ * expanding sheet bounds when a populated bottom/edge cell spans further via `<mergeCell>`.
+ */
+export function parseXlsx(bytes: Uint8Array, fileName = 'workbook.xlsx'): WorkbookSheet[] {
+  const entries = unzipSync(bytes, {
+    filter: (f) => {
+      if (!/\.(xml|rels)$/i.test(f.name) || /^xl\/(media|drawings|charts|printerSettings)\//i.test(f.name)) return false;
+      return f.originalSize <= MAX_XML_BYTES;
+    },
+  });
+  const files = new Map<string, Uint8Array>();
+  for (const [k, v] of Object.entries(entries)) {
+    files.set(k.replace(/^\/+/, '').replace(/\\/g, '/').toLowerCase(), v);
+  }
+  const readEntry = (path: string): string => {
+    const u8 = files.get(path.toLowerCase());
+    return u8 ? strFromU8(u8) : '';
+  };
+
+  const wbDoc = parseOptionalXml(readEntry('xl/workbook.xml'));
+  if (!wbDoc) throw new Error(`${fileName} does not contain a readable Excel workbook.`);
+
+  const date1904 = all(wbDoc, 'workbookPr').some((el) => /^(1|true)$/i.test(attr(el, 'date1904') ?? ''));
+
+  const rels = new Map<string, string>();
+  const relsDoc = parseOptionalXml(readEntry('xl/_rels/workbook.xml.rels'));
+  if (relsDoc) {
+    for (const rel of all(relsDoc, 'Relationship')) {
+      const id = attr(rel, 'Id');
+      const target = attr(rel, 'Target');
+      if (id && target) rels.set(id, resolveWorkbookTarget(target));
+    }
+  }
+
+  const ssDoc = parseOptionalXml(readEntry('xl/sharedStrings.xml'));
+  const sharedStrings = ssDoc ? all(ssDoc, 'si').map((si) => cleanCell(richText(si))) : [];
+
+  const kinds: Kind[] = [];
+  const stylesDoc = parseOptionalXml(readEntry('xl/styles.xml'));
+  if (stylesDoc) {
+    const codes = new Map<number, string>();
+    for (const f of all(stylesDoc, 'numFmt')) {
+      codes.set(Number(attr(f, 'numFmtId')), attr(f, 'formatCode') ?? '');
+    }
+    const cellXfs = all(stylesDoc, 'cellXfs')[0];
+    if (cellXfs) {
+      for (const xf of childrenByLocal(cellXfs, 'xf')) {
+        const id = Number(attr(xf, 'numFmtId') ?? 0);
+        kinds.push(formatKind(id, codes.get(id)));
+      }
+    }
+  }
+
+  const sheetsEl = all(wbDoc, 'sheets')[0];
+  const sheetEls = sheetsEl ? childrenByLocal(sheetsEl, 'sheet') : all(wbDoc, 'sheet');
+
+  const result: WorkbookSheet[] = [];
+  sheetEls.forEach((sh, sheetIndex) => {
+    const name = cleanCell(attr(sh, 'name') || '') || `Sheet ${sheetIndex + 1}`;
+    const state = (attr(sh, 'state') || '').toLowerCase();
+    const hidden = state === 'hidden' || state === 'veryhidden';
+    const rid = attr(sh, 'id') ?? '';
+    const fallbackTarget = `xl/worksheets/sheet${sheetIndex + 1}.xml`;
+    const target = (rid ? rels.get(rid) : undefined) ?? fallbackTarget;
+    const sheetDoc = parseOptionalXml(readEntry(target));
+    if (!sheetDoc) return;
+
+    const coords = new Map<string, string>();
+    let maxRow = -1;
+    let maxCol = -1;
+
+    const sheetData = all(sheetDoc, 'sheetData')[0];
+    const rowEls = sheetData ? childrenByLocal(sheetData, 'row') : all(sheetDoc, 'row');
+    let nextRow = 0;
+
+    for (const rowEl of rowEls) {
+      const rAttr = Number(attr(rowEl, 'r'));
+      const rowIdx = Number.isFinite(rAttr) && rAttr >= 1 ? rAttr - 1 : nextRow;
+      nextRow = rowIdx + 1;
+      if (rowIdx >= XLSX_MAX_ROWS) break;
+      let nextCol = 0;
+
+      for (const cEl of childrenByLocal(rowEl, 'c')) {
+        const refAttr = attr(cEl, 'r') ?? '';
+        const parsedRef = refAttr ? cellIndex(refAttr) : null;
+        const r = parsedRef ? parsedRef[0] : rowIdx;
+        const c = parsedRef ? parsedRef[1] : nextCol;
+        nextCol = c + 1;
+        if (r < 0 || r >= XLSX_MAX_ROWS || c < 0 || c >= XLSX_MAX_COLS) continue;
+
+        const t = (attr(cEl, 't') || '').trim();
+        const sAttr = attr(cEl, 's');
+        const vEl = childrenByLocal(cEl, 'v')[0];
+        const isEl = childrenByLocal(cEl, 'is')[0];
+        const vText = vEl?.textContent ?? '';
+        let val = '';
+
+        if (t === 's') {
+          const idx = Number(vText);
+          val = Number.isInteger(idx) && idx >= 0 && idx < sharedStrings.length ? sharedStrings[idx] : '';
+        } else if (t === 'inlineStr') {
+          val = isEl ? cleanCell(richText(isEl)) : cleanCell(vText);
+        } else if (t === 'b') {
+          val = vText === '1' || vText.toLowerCase() === 'true' ? 'TRUE' : vText === '0' || vText.toLowerCase() === 'false' ? 'FALSE' : '';
+        } else if (t === 'e') {
+          val = '';
+        } else if (t === 'str' || t === 'd') {
+          val = cleanCell(vText);
+        } else if (vText !== '') {
+          const num = Number(vText);
+          if (Number.isFinite(num)) {
+            const styleIdx = sAttr != null ? Number(sAttr) : -1;
+            const kind = styleIdx >= 0 ? (kinds[styleIdx] ?? null) : null;
+            if (kind === 'percent') val = `${plainNumber(num * 100)}%`;
+            else if (kind && num >= 0 && num < 2958465) val = serialToText(num, kind, date1904);
+            else val = plainNumber(num);
+          } else {
+            val = cleanCell(vText);
+          }
+        }
+
+        if (val !== '') {
+          coords.set(`${r}:${c}`, val);
+          if (r > maxRow) maxRow = r;
+          if (c > maxCol) maxCol = c;
+        }
+      }
+    }
+
+    const rawMerges: MergeRange[] = [];
+    for (const mc of all(sheetDoc, 'mergeCell')) {
+      const ref = attr(mc, 'ref');
+      if (!ref || !ref.includes(':')) continue;
+      const [a, b] = ref.split(':');
+      const p1 = cellIndex(a);
+      const p2 = cellIndex(b);
+      if (!p1 || !p2) continue;
+      const r1 = Math.min(p1[0], p2[0]);
+      const c1 = Math.min(p1[1], p2[1]);
+      const r2 = Math.max(p1[0], p2[0]);
+      const c2 = Math.max(p1[1], p2[1]);
+      rawMerges.push({ r1, c1, r2, c2 });
+      if (coords.has(`${r1}:${c1}`) || (r1 <= maxRow && c1 <= maxCol)) {
+        maxRow = Math.max(maxRow, Math.min(r2, XLSX_MAX_ROWS - 1));
+        maxCol = Math.max(maxCol, Math.min(c2, XLSX_MAX_COLS - 1));
+      }
+    }
+
+    const rowCount = Math.max(0, maxRow + 1);
+    const colCount = Math.max(0, maxCol + 1);
+    const grid: string[][] = Array.from({ length: rowCount }, (_, r) => Array.from({ length: colCount }, (_, c) => coords.get(`${r}:${c}`) ?? ''));
+
+    const merges: MergeRange[] = [];
+    for (const m of rawMerges) {
+      if (m.r1 >= rowCount || m.c1 >= colCount) continue;
+      merges.push({
+        r1: m.r1,
+        c1: m.c1,
+        r2: Math.min(m.r2, rowCount - 1),
+        c2: Math.min(m.c2, colCount - 1),
+      });
+    }
+
+    result.push({ name, fileName, ...(hidden ? { hidden: true } : {}), grid, merges });
+  });
+
+  return result;
+}
+
+export async function readSpreadsheetFiles(files: File[]): Promise<WorkbookSheet[]> {
+  const out: WorkbookSheet[] = [];
+  for (const file of files) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const isZip = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+    if (isZip || /\.xlsx?m?$/i.test(file.name)) {
+      if (!isZip) throw new Error(`${file.name} is not a modern .xlsx workbook (if it is an older .xls file, save it as .xlsx or .csv).`);
+      const sheets = parseXlsx(bytes, file.name);
+      const visible = sheets.filter((s) => !s.hidden);
+      out.push(...(visible.length ? visible : sheets));
+      continue;
+    }
+    const text = new TextDecoder().decode(bytes).replace(/^\uFEFF/, '');
+    const parsed = parseDelimited(text, sniffDelimiter(text)).map((r) => r.map(cleanCell));
+    let lastRow = -1;
+    let maxCol = -1;
+    parsed.forEach((row, r) => {
+      row.forEach((cell, c) => {
+        if (cell) {
+          lastRow = r;
+          if (c > maxCol) maxCol = c;
+        }
+      });
+    });
+    const grid =
+      lastRow >= 0 && maxCol >= 0 ? parsed.slice(0, lastRow + 1).map((row) => Array.from({ length: maxCol + 1 }, (_, c) => row[c] ?? '')) : [];
+    out.push({ name: stem(file.name) || 'Sheet 1', fileName: file.name, grid, merges: [] });
+  }
+  return out;
 }

@@ -1029,11 +1029,34 @@ function PlannedBanner({ meta, readOnly }: { meta: DocMeta; readOnly: boolean })
   );
 }
 
+const tabScrollPositions = new Map<string, number>();
+
 function DocView({ meta, body }: { meta: DocMeta; body: string }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const phone = useMediaQuery(PHONE);
   // Drag in the page's margins to select whole blocks.
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const scrollKey = useNotebook((s) => `${s.vault?.id ?? ''}:${s.docKeys[meta.path] ?? meta.path}`);
+  useEffect(() => {
+    if (!scrollEl) return;
+    const saved = tabScrollPositions.get(scrollKey);
+    let raf = 0;
+    if (saved && saved > 0) {
+      scrollEl.scrollTop = saved;
+      raf = requestAnimationFrame(() => {
+        if (scrollEl.isConnected) scrollEl.scrollTop = saved;
+      });
+    }
+    const onScroll = () => {
+      if (!scrollEl.isConnected) return;
+      tabScrollPositions.set(scrollKey, scrollEl.scrollTop);
+    };
+    scrollEl.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      scrollEl.removeEventListener('scroll', onScroll);
+    };
+  }, [scrollEl, scrollKey]);
   useMarqueeSelect(meta.locked ? null : editor, scrollEl);
   const sourceOpen = useSourcePane((s) => s.path === meta.path) && !!meta.source;
   useEffect(() => () => closeSourcePane(), []);

@@ -8,11 +8,25 @@
  * those. A notebook of one's own has one set of freezers: its space is '' throughout.
  */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { Box as BoxIcon, Lock, MoreHorizontal, Pencil, Plus, Snowflake, Trash2, ArrowRightLeft, TestTube } from 'lucide-react';
+import {
+  Box as BoxIcon,
+  Download,
+  FileUp,
+  Lock,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search,
+  Snowflake,
+  Trash2,
+  ArrowRightLeft,
+  TestTube,
+} from 'lucide-react';
 import { navigate, toast, useNotebook } from '../notebook/store';
 import type { DocMeta } from '../notebook/model';
 import { Dialog, MenuButton, confirmDialog, openDialog, promptDialog, type MenuItemSpec } from '../ui/overlay';
 import { NewButton, ViewBar } from '../ui/PageHeader';
+import { downloadFreezerTemplate, exportFreezerTemplate, openFreezerImport } from './openFreezerImport';
 import {
   BOX_SIZES,
   TEMPERATURES,
@@ -634,28 +648,37 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
   const readOnly = false;
   const spaces = useSpaces();
   const [pos, setPos] = useState<string | null>(null);
+  const [boxFilter, setBoxFilter] = useState('');
   const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
   useAllFreezers(true);
 
-  const box = freezers?.boxes.find((b) => b.id === boxId) ?? freezers?.boxes[0];
-  const freezer = box ? freezers?.freezers.find((f) => f.id === box.freezer) : undefined;
+  const linkedBox = boxId ? freezers?.boxes.find((b) => b.id === boxId) : undefined;
+  const linkedFreezer = boxId && !linkedBox ? freezers?.freezers.find((f) => f.id === boxId) : undefined;
+  const box = linkedBox ?? (linkedFreezer ? freezers?.boxes.find((b) => b.freezer === linkedFreezer.id) : undefined) ?? freezers?.boxes[0];
+  const freezer = linkedFreezer ?? (box ? freezers?.freezers.find((f) => f.id === box.freezer) : undefined);
 
-  const [activeFreezerId, setActiveFreezerId] = useState<string | null>(() => box?.freezer ?? freezers?.freezers[0]?.id ?? null);
+  const [activeFreezerId, setActiveFreezerId] = useState<string | null>(() => linkedFreezer?.id ?? box?.freezer ?? freezers?.freezers[0]?.id ?? null);
   const [openRack, setOpenRack] = useState<number>(() => (box ? rackOf(box) : 1));
   const [openShelf, setOpenShelf] = useState<number>(() => box?.shelf ?? 1);
-  const [stage, setStage] = useState<Stage3D>(() => (boxId ? 'box' : 'rack'));
+  const [stage, setStage] = useState<Stage3D>(() => (linkedFreezer ? 'freezer' : linkedBox ? 'box' : 'rack'));
 
   const activeFreezer = freezers?.freezers.find((f) => f.id === activeFreezerId) ?? freezer ?? freezers?.freezers[0];
 
   useEffect(() => {
     setPos(null);
-    if (boxId && box) {
-      setActiveFreezerId(box.freezer);
-      setOpenRack(rackOf(box));
-      setOpenShelf(box.shelf);
+    if (linkedFreezer) {
+      setActiveFreezerId(linkedFreezer.id);
+      const first = freezers?.boxes.find((b) => b.freezer === linkedFreezer.id);
+      setOpenRack(first ? rackOf(first) : 1);
+      setOpenShelf(first ? first.shelf : 1);
+      setStage('freezer');
+    } else if (linkedBox) {
+      setActiveFreezerId(linkedBox.freezer);
+      setOpenRack(rackOf(linkedBox));
+      setOpenShelf(linkedBox.shelf);
       setStage('box');
     }
-  }, [boxId, box?.id]);
+  }, [boxId, linkedFreezer?.id, linkedBox?.id]);
 
   useEffect(() => {
     if (!activeFreezer && freezers?.freezers[0]) setActiveFreezerId(freezers.freezers[0].id);
@@ -704,38 +727,47 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
     ));
   };
 
-  const freezerMenu = (f: Freezer): MenuItemSpec[] => [
-    {
-      label: 'New box here…',
-      icon: <Plus />,
-      onSelect: () => newBox({ freezer: f.id, shelf: f.id === activeFreezer?.id ? openShelf : 1, rack: f.id === activeFreezer?.id ? openRack : 1 }),
-    },
-    {
-      label: 'Edit…',
-      icon: <Pencil />,
-      onSelect: () =>
-        openDialog((close) => (
-          <FreezerDialog freezer={f} close={close} onSave={async (p) => void (await changeFreezers(space, (x) => updateFreezer(x, f.id, p)))} />
-        )),
-    },
-    'sep',
-    {
-      label: 'Delete freezer',
-      icon: <Trash2 />,
-      danger: true,
-      disabled: !!freezers?.boxes.some((b) => b.freezer === f.id),
-      hint: freezers?.boxes.some((b) => b.freezer === f.id) ? 'Move or delete its boxes first' : undefined,
-      onSelect: () =>
-        void confirmDialog({ title: `Delete ${f.name}?`, message: 'It has no boxes in it.', confirmLabel: 'Delete freezer', danger: true }).then(
-          (ok) =>
-            ok &&
-            run(
-              'delete the freezer',
-              changeFreezers(space, (x) => removeFreezer(x, f.id), 'Boxes were put in it meanwhile.'),
-            ),
-        ),
-    },
-  ];
+  const freezerMenu = (f: Freezer): MenuItemSpec[] => {
+    const exportItem: MenuItemSpec = {
+      label: 'Export to Excel (.xlsx)',
+      icon: <Download />,
+      onSelect: () => void exportFreezerTemplate(f, freezers?.boxes ?? [], docs),
+    };
+    if (readOnly) return [exportItem];
+    return [
+      {
+        label: 'New box here…',
+        icon: <Plus />,
+        onSelect: () => newBox({ freezer: f.id, shelf: f.id === activeFreezer?.id ? openShelf : 1, rack: f.id === activeFreezer?.id ? openRack : 1 }),
+      },
+      {
+        label: 'Edit…',
+        icon: <Pencil />,
+        onSelect: () =>
+          openDialog((close) => (
+            <FreezerDialog freezer={f} close={close} onSave={async (p) => void (await changeFreezers(space, (x) => updateFreezer(x, f.id, p)))} />
+          )),
+      },
+      exportItem,
+      'sep',
+      {
+        label: 'Delete freezer',
+        icon: <Trash2 />,
+        danger: true,
+        disabled: !!freezers?.boxes.some((b) => b.freezer === f.id),
+        hint: freezers?.boxes.some((b) => b.freezer === f.id) ? 'Move or delete its boxes first' : undefined,
+        onSelect: () =>
+          void confirmDialog({ title: `Delete ${f.name}?`, message: 'It has no boxes in it.', confirmLabel: 'Delete freezer', danger: true }).then(
+            (ok) =>
+              ok &&
+              run(
+                'delete the freezer',
+                changeFreezers(space, (x) => removeFreezer(x, f.id), 'Boxes were put in it meanwhile.'),
+              ),
+          ),
+      },
+    ];
+  };
 
   const boxMenu = (b: Box): MenuItemSpec[] => [
     {
@@ -810,9 +842,31 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
     }).then((ok) => ok && run('take it out', takeOut(space, b, at, t.slot)));
 
   const tube = box && pos && box.slots[pos] ? tubeOf(box.slots[pos], docs) : null;
+  const filterQ = boxFilter.trim().toLowerCase();
+  const matchesBoxFilter = (b: Box): boolean => {
+    if (!filterQ) return true;
+    if (b.name.toLowerCase().includes(filterQ)) return true;
+    const r = rackOf(b);
+    if (`r${r}` === filterQ || `rack ${r}`.includes(filterQ)) return true;
+    if (`d${b.shelf}` === filterQ || `drawer ${b.shelf}`.includes(filterQ) || `shelf ${b.shelf}`.includes(filterQ)) return true;
+    return Object.values(b.slots).some((s) => s.id.toLowerCase().includes(filterQ) || tubeOf(s, docs).name.toLowerCase().includes(filterQ));
+  };
 
   return (
-    <div className="gc-freezer-body">
+    <div
+      className="gc-freezer-body"
+      onDragOver={(e) => {
+        if (!readOnly && e.dataTransfer?.types.includes('Files')) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (readOnly) return;
+        const files = Array.from(e.dataTransfer?.files ?? []).filter((f) => /\.(xlsx|xlsm|csv|tsv|txt)$/i.test(f.name));
+        if (files.length) {
+          e.preventDefault();
+          void openFreezerImport({ space, files });
+        }
+      }}
+    >
       <ViewBar
         tools={
           <>
@@ -821,18 +875,40 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                 <View3DIcon /> 3D freezer
               </button>
             )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void downloadFreezerTemplate()}
+              title="Download universal Excel template (.xlsx)"
+            >
+              <Download /> <span className="gc-btn-label">Template</span>
+            </button>
             {!readOnly && (
-              <NewButton
-                what={freezers?.freezers.length ? 'box' : 'freezer'}
-                onClick={() =>
-                  newBox(
-                    activeFreezer
-                      ? { freezer: activeFreezer.id, shelf: openShelf || box?.shelf || 1, rack: openRack || (box ? rackOf(box) : 1) }
-                      : undefined,
-                  )
-                }
-                more={[{ label: 'New freezer…', icon: <Snowflake />, onSelect: newFreezer }]}
-              />
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void openFreezerImport({ space })}
+                  title="Import freezer map or stocks from Excel / CSV"
+                >
+                  <FileUp /> <span className="gc-btn-label">Import…</span>
+                </button>
+                <NewButton
+                  what={freezers?.freezers.length ? 'box' : 'freezer'}
+                  onClick={() =>
+                    newBox(
+                      activeFreezer
+                        ? { freezer: activeFreezer.id, shelf: openShelf || box?.shelf || 1, rack: openRack || (box ? rackOf(box) : 1) }
+                        : undefined,
+                    )
+                  }
+                  more={[
+                    { label: 'New freezer…', icon: <Snowflake />, onSelect: newFreezer },
+                    { label: 'Import spreadsheet (.xlsx, .csv)…', icon: <FileUp />, onSelect: () => void openFreezerImport({ space }) },
+                    { label: 'Download Excel template (.xlsx)', icon: <Download />, onSelect: () => void downloadFreezerTemplate() },
+                  ]}
+                />
+              </>
             )}
           </>
         }
@@ -847,9 +923,17 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
           <h3>No freezers yet</h3>
           <p>Add your −80 °C and −20 °C freezers, then slide out a rack, pull out a drawer and open a cryo box in 3D to place your tubes.</p>
           {!readOnly && (
-            <button className="btn btn-primary" onClick={newFreezer}>
-              <Plus /> New freezer
-            </button>
+            <div className="gc-empty-actions">
+              <button className="btn btn-primary" onClick={newFreezer}>
+                <Plus /> New freezer
+              </button>
+              <button className="btn" onClick={() => void openFreezerImport({ space })}>
+                <FileUp /> Import spreadsheet…
+              </button>
+              <button className="btn" onClick={() => void downloadFreezerTemplate()}>
+                <Download /> Download Excel template
+              </button>
+            </div>
           )}
         </div>
       ) : (
@@ -893,6 +977,18 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
 
           <div className="gc-freezer">
             <nav className="gc-freezer-tree" aria-label="Freezers">
+              {freezers.boxes.length >= 6 && (
+                <label className="gc-freezer-filter">
+                  <Search />
+                  <input
+                    type="search"
+                    value={boxFilter}
+                    onChange={(e) => setBoxFilter(e.target.value)}
+                    placeholder="Filter boxes or tubes…"
+                    aria-label="Filter boxes"
+                  />
+                </label>
+              )}
               {freezers.freezers.map((f) => {
                 const isCurrentFreezer = f.id === activeFreezer?.id;
                 const unitBoxes = freezers.boxes.filter((b) => b.freezer === f.id);
@@ -917,15 +1013,16 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                           <small>{[f.temp, `${racksOfFreezer(f)}×${f.shelves}×${boxesPerDrawerOf(f)}`].filter(Boolean).join(' · ')}</small>
                         </span>
                       </button>
-                      {!readOnly && (
-                        <MenuButton items={() => freezerMenu(f)} className="icon-btn icon-btn-sm" title={`${f.name} options`}>
-                          <MoreHorizontal />
-                        </MenuButton>
-                      )}
+                      <MenuButton items={() => freezerMenu(f)} className="icon-btn icon-btn-sm" title={`${f.name} options`}>
+                        <MoreHorizontal />
+                      </MenuButton>
                     </header>
                     <ol className="gc-freezer-shelves">
                       {Array.from({ length: f.shelves }, (_, i) => i + 1).map((n) => {
-                        const on = unitBoxes.filter((b) => b.shelf === n);
+                        const on = unitBoxes
+                          .filter((b) => b.shelf === n && matchesBoxFilter(b))
+                          .sort((a, b) => rackOf(a) - rackOf(b) || (a.depth ?? 99) - (b.depth ?? 99));
+                        if (filterQ && on.length === 0) return null;
                         return (
                           <li key={n} className="gc-freezer-shelf">
                             <button

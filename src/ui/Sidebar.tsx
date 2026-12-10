@@ -57,7 +57,17 @@ import {
 } from 'lucide-react';
 import { syncSupported, useSync } from '../sync/manager';
 import { peerStatus } from './PhonePage';
-import { BUILTIN_EXPERIMENTS_BOARD, navigate, setState, setTheme, toast, useNotebook, type Route } from '../notebook/store';
+import {
+  BUILTIN_EXPERIMENTS_BOARD,
+  isTabbableDoc,
+  navigate,
+  openInNewTab,
+  setState,
+  setTheme,
+  toast,
+  useNotebook,
+  type Route,
+} from '../notebook/store';
 import { isPlannedEntry, LAYOUT, type DocMeta } from '../notebook/model';
 import { useDocsBesidesSaves } from '../notebook/useDocs';
 import {
@@ -256,6 +266,7 @@ export function moveDocWithPrompt(path: string) {
 export function entryMenu(d: DocMeta): MenuItemSpec[] {
   return [
     { label: 'Open', icon: <FileText />, onSelect: () => navigate({ name: 'doc', path: d.path }) },
+    ...(isTabbableDoc(d.path) ? [{ label: 'Open in background tab', icon: <Plus />, onSelect: () => openInNewTab(d.path, false) }] : []),
     ...(isPlannedEntry(d)
       ? [{ label: 'Start experiment', icon: <Play />, onSelect: () => void startPlannedExperiment(d.path, { open: true }) }]
       : []),
@@ -415,7 +426,25 @@ function TreeEntry({ doc, depth, route, steps }: { doc: DocMeta; depth: number; 
         e.dataTransfer.effectAllowed = 'move';
       }}
       {...goTo(() => navigate({ name: 'doc', path: doc.path }), active)}
-      onClick={() => navigate({ name: 'doc', path: doc.path })}
+      onClick={(e) => {
+        if ((e.metaKey || e.ctrlKey) && isTabbableDoc(doc.path)) {
+          e.preventDefault();
+          e.stopPropagation();
+          openInNewTab(doc.path, false);
+          return;
+        }
+        navigate({ name: 'doc', path: doc.path });
+      }}
+      onMouseDown={(e) => {
+        if (e.button === 1 && isTabbableDoc(doc.path)) e.preventDefault();
+      }}
+      onAuxClick={(e) => {
+        if (e.button === 1 && isTabbableDoc(doc.path)) {
+          e.preventDefault();
+          e.stopPropagation();
+          openInNewTab(doc.path, false);
+        }
+      }}
       onContextMenu={(e) => openContextMenu(e, entryMenu(doc))}
       title={doc.id ? `${doc.id} ${doc.title}` : doc.title}
     >

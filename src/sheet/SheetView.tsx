@@ -9,7 +9,21 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { ArrowDownAZ, ArrowUpAZ, Columns3, Download, FileUp, MoreHorizontal, Plus, Rows3, Snowflake, Table2, Trash2 } from 'lucide-react';
+import {
+  ArrowDownAZ,
+  ArrowUpAZ,
+  Columns3,
+  Copy,
+  Download,
+  FileUp,
+  MoreHorizontal,
+  Plus,
+  Rows3,
+  Scissors,
+  Snowflake,
+  Table2,
+  Trash2,
+} from 'lucide-react';
 import { useDocContext } from '../editor/context';
 import { MenuButton, openContextMenu, type MenuItemSpec } from '../ui/overlay';
 import { canInsertRefAt, evaluateSheet, findRefs, isFormula, parseLiteral, shiftFormula } from './formula';
@@ -29,8 +43,9 @@ import {
   sortByColumn,
   type SheetData,
 } from './model';
-import { parseDelimited, sniffDelimiter, toDelimited } from './tsv';
+import { parseDelimited, rememberCopiedCells, sniffDelimiter, toDelimited } from './tsv';
 import { fillText } from '../templates/engine';
+import { writeClipboard } from '../lib/clipboard';
 import { downloadBlob, pickFiles } from '../lib/download';
 import { rememberInsertionPoint } from '../editor/insertion';
 
@@ -604,6 +619,18 @@ export function SheetView({ node, updateAttributes, editor, getPos, deleteNode }
     e.clipboardData.setData('text/plain', text);
     e.clipboardData.setData('text/html', htmlTable(vals));
     clipboard = { text, cells: raw, origin: { r: rect.r1, c: rect.c1 } };
+    rememberCopiedCells(text, vals);
+    if (cut && editable) clearRect(rect);
+  };
+
+  const copySelection = (cut = false) => {
+    if (!rect) return;
+    const raw = sub(current().rows, rect);
+    const vals = sub(display, rect);
+    const text = toDelimited(vals);
+    clipboard = { text, cells: raw, origin: { r: rect.r1, c: rect.c1 } };
+    rememberCopiedCells(text, vals);
+    void writeClipboard(text).catch(() => undefined);
     if (cut && editable) clearRect(rect);
   };
 
@@ -714,6 +741,11 @@ export function SheetView({ node, updateAttributes, editor, getPos, deleteNode }
     const nr = r.r2 - r.r1 + 1;
     const nc = r.c2 - r.c1 + 1;
     const items: MenuItemSpec[] = [];
+    if (rect) {
+      items.push({ label: 'Copy', icon: <Copy />, hint: 'Ctrl+C', onSelect: () => copySelection(false) });
+      if (editable) items.push({ label: 'Cut', icon: <Scissors />, hint: 'Ctrl+X', onSelect: () => copySelection(true) });
+      items.push('sep');
+    }
     if (editable) {
       items.push(
         { label: `Insert ${nr > 1 ? nr + ' rows' : 'row'} above`, icon: <Rows3 />, onSelect: () => withData((d) => insertRows(d, r.r1, nr)) },

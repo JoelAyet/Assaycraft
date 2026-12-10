@@ -10,6 +10,8 @@
  *   | A | WT | WT | Blank | … |
  */
 
+import { parseDelimited, readCopiedCellsFallback } from '../sheet/tsv';
+
 export interface PlateFormat {
   wells: number;
   rows: number;
@@ -164,6 +166,45 @@ export function plateCounts(d: PlateData): { bySample: Record<string, number>; u
   const bySample: Record<string, number> = {};
   for (const s of Object.values(d.wells)) bySample[s] = (bySample[s] ?? 0) + 1;
   return { bySample, used: Object.keys(d.wells).length };
+}
+
+const cleanPastedName = (s: string) => s.replace(/\s+/g, ' ').trim();
+const flattenPastedRows = (rows: string[][]): string[] => rows.flatMap((r) => r.map(cleanPastedName)).filter(Boolean);
+
+/** Extract individual sample names copied from an Assaycraft table, Excel, Google Sheets, or multiline list. */
+export function parsePastedSamples(text: string, html = ''): string[] {
+  const internal = readCopiedCellsFallback(text, html);
+  if (internal) return flattenPastedRows(internal);
+  if (/[\t\r\n]/.test(text)) return flattenPastedRows(parseDelimited(text, '\t'));
+  if (html && /<table\b/i.test(html) && typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const table = doc.querySelector('table');
+    if (table) {
+      const rows = Array.from(table.rows)
+        .filter((tr) => tr.closest('table') === table && tr.cells.length > 0)
+        .map((tr) => Array.from(tr.cells).map((td) => td.textContent ?? ''));
+      const fromHtml = flattenPastedRows(rows);
+      if (fromHtml.length) return fromHtml;
+    }
+  }
+  const single = cleanPastedName(text);
+  return single ? [single] : [];
+}
+
+/** Append multiple unique samples cleanly in order with automatic color assignment. */
+export function addSamples(d: PlateData, names: string[]): { data: PlateData; added: number; first: string | null } {
+  const samples = [...d.samples];
+  let added = 0;
+  let first: string | null = null;
+  for (const raw of names) {
+    const name = cleanPastedName(raw);
+    if (!name) continue;
+    if (!first) first = name;
+    if (samples.some((s) => s.name === name)) continue;
+    samples.push({ name, color: colorFor(name, samples) });
+    added++;
+  }
+  return { data: added > 0 ? { ...d, samples } : d, added, first };
 }
 
 export function renameSample(d: PlateData, from: string, to: string): PlateData {

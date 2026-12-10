@@ -77,3 +77,16 @@ export function sniffDelimiter(text: string): string {
   counts.sort((a, b) => b.n - a.n);
   return counts[0].n > 0 ? counts[0].d : ',';
 }
+
+let internalCopiedCells: { text: string; rows: string[][] } | null = null;
+
+/** Cache copied table cells so internal paste works even when clipboard read access is restricted. */
+export function rememberCopiedCells(text: string, rows: string[][]): void {
+  internalCopiedCells = rows.length ? { text, rows: rows.map((r) => [...r]) } : null;
+}
+
+export function readCopiedCellsFallback(text: string, html = ''): string[][] | null {
+  if (!internalCopiedCells) return null;
+  if (internalCopiedCells.text === text || (!text && !html)) return internalCopiedCells.rows;
+  return null;
+}

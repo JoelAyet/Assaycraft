@@ -37,6 +37,7 @@ import { FilterField, NewButton, PageHead, PhoneBar, ViewBar } from '../ui/PageH
 import { openVersionHistory } from '../history/HistoryDialog';
 import { FreezerView, openPlaceDialog, retargetTubes, useAllFreezers, useTubePlaces } from './FreezerView';
 import { freezerPath, isFreezerPath } from './freezerActions';
+import { downloadFreezerTemplate, openFreezerImport } from './openFreezerImport';
 import { Dialog, MenuButton, confirmDialog, openContextMenu, openDialog, promptDialog, useSheetFocus, type MenuItemSpec } from '../ui/overlay';
 import { PHONE, useMediaQuery } from '../lib/useMedia';
 import { navigate, toast, useNotebook } from '../notebook/store';
@@ -873,6 +874,16 @@ function Collection({ meta, target, tabs }: { meta: DocMeta; target?: string; ta
     },
     'sep',
     { label: 'Import CSV / TSV…', icon: <FileUp />, onSelect: () => void importCsv() },
+    {
+      label: 'Import workbook / freezer (.xlsx, .csv)…',
+      icon: <Snowflake />,
+      onSelect: () => void openFreezerImport({ space: '', collectionPath: path }),
+    },
+    {
+      label: 'Download Excel template (.xlsx)',
+      icon: <Download />,
+      onSelect: () => void downloadFreezerTemplate(),
+    },
     { label: 'Export as CSV', icon: <Download />, onSelect: exportCsv },
     { label: 'Version history…', icon: <FileClock />, onSelect: () => openVersionHistory(path) },
     'sep',
@@ -950,7 +961,19 @@ function Collection({ meta, target, tabs }: { meta: DocMeta; target?: string; ta
               <NewButton
                 what={type.item}
                 onClick={() => addRow()}
-                more={[{ label: 'New collection…', icon: <FolderPlus />, onSelect: openNewCollectionDialog }]}
+                more={[
+                  { label: 'New collection…', icon: <FolderPlus />, onSelect: openNewCollectionDialog },
+                  {
+                    label: 'Import spreadsheet (.xlsx, .csv)…',
+                    icon: <FileUp />,
+                    onSelect: () => void openFreezerImport({ space: '', collectionPath: path }),
+                  },
+                  {
+                    label: 'Download Excel template (.xlsx)',
+                    icon: <Download />,
+                    onSelect: () => void downloadFreezerTemplate(),
+                  },
+                ]}
               />
             </>
           }
@@ -1098,11 +1121,35 @@ export function StocksPage({ path, id }: { path?: string; id?: string }) {
           <FreezerView space="" boxId={id} tabs={tabs} />
         ) : !current ? (
           <>
-            <ViewBar tools={<NewButton what="collection" onClick={openNewCollectionDialog} />}>{tabs}</ViewBar>
+            <ViewBar
+              tools={
+                <NewButton
+                  what="collection"
+                  onClick={openNewCollectionDialog}
+                  more={[
+                    { label: 'Import spreadsheet (.xlsx, .csv)…', icon: <FileUp />, onSelect: () => void openFreezerImport({ space: '' }) },
+                    { label: 'Download Excel template (.xlsx)', icon: <Download />, onSelect: () => void downloadFreezerTemplate() },
+                  ]}
+                />
+              }
+            >
+              {tabs}
+            </ViewBar>
             <div className="empty-state">
               <TestTubes />
               <h3>No stock collections yet</h3>
               <p>A collection is one table: your primers, plasmids, glycerol stocks or seeds, each with an ID to link from entries.</p>
+              <div className="gc-empty-actions">
+                <button className="btn btn-primary" onClick={openNewCollectionDialog}>
+                  <Plus /> New collection
+                </button>
+                <button className="btn" onClick={() => void openFreezerImport({ space: '' })}>
+                  <FileUp /> Import spreadsheet…
+                </button>
+                <button className="btn" onClick={() => void downloadFreezerTemplate()}>
+                  <Download /> Download Excel template
+                </button>
+              </div>
             </div>
           </>
         ) : (

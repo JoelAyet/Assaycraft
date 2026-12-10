@@ -9,6 +9,7 @@
   #root,
   .gc-app,
   .gc-main,
+  .gc-page-slot,
   .gc-page,
   .gc-doc-scroll {
     height: auto !important;
@@ -16,6 +17,7 @@
     display: block !important;
   }
   .gc-sidebar,
+  .gc-tabbar,
   .gc-topbar,
   .gc-toolbar-wrap,
   .gc-template-hint,
