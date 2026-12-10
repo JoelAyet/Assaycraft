@@ -78,6 +78,7 @@ function NewEntryDialog({ close, initial }: { close: () => void; initial: Initia
   useEffect(() => {
     let cancelled = false;
     setVars([]);
+    setValues({});
     setPattern('');
     if (!tpl) return;
     void templateVariables(tpl).then(({ variables, titlePattern }) => {

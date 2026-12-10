@@ -112,21 +112,24 @@ describe('freezers', () => {
     expect(Object.keys(parsed.boxes[0].slots)).toEqual(['A1']);
   });
 
-  it('keep boxes in racks 2…8 and drawer slots 2…4 across saves while omitting defaults', () => {
-    let f = addBox(start(), { id: 'b2', name: 'Rack 1 box', freezer: 'f1', shelf: 2, rack: 1, depth: 1, rows: 9, cols: 9, slots: {} });
+  it('keep boxes in racks 2…8 and drawer slots 1…4 across saves while omitting unset defaults', () => {
+    let f = addBox(start(), { id: 'b2', name: 'Rack 1 box', freezer: 'f1', shelf: 2, rack: 1, rows: 9, cols: 9, slots: {} });
     f = addBox(f, { id: 'b3', name: 'Rack 3 slot 3', freezer: 'f1', shelf: 2, rack: 3, depth: 3, rows: 9, cols: 9, slots: {} });
+    f = addBox(f, { id: 'b4', name: 'Slot 1 box', freezer: 'f1', shelf: 3, rack: 1, depth: 1, rows: 9, cols: 9, slots: {} });
     expect('rack' in f.boxes[1]).toBe(false);
     expect('depth' in f.boxes[1]).toBe(false);
     expect(f.boxes[2].rack).toBe(3);
     expect(f.boxes[2].depth).toBe(3);
+    expect(f.boxes[3].depth).toBe(1);
     const slots = drawerSlots([f.boxes[2], f.boxes[0]]);
     expect(slots.map((b) => b?.id ?? null)).toEqual(['b1', null, 'b3', null]);
     const roundtrip = parseFreezers(formatFreezers(f));
     expect(roundtrip).toEqual(f);
-    const backToOne = updateBox(roundtrip, 'b3', { rack: 1, depth: 1 });
-    expect('rack' in backToOne.boxes[2]).toBe(false);
-    expect('depth' in backToOne.boxes[2]).toBe(false);
-    expect(rackOf(backToOne.boxes[2])).toBe(1);
+    expect(roundtrip.boxes[3].depth).toBe(1);
+    const backToAuto = updateBox(roundtrip, 'b3', { rack: 1, depth: undefined });
+    expect('rack' in backToAuto.boxes[2]).toBe(false);
+    expect('depth' in backToAuto.boxes[2]).toBe(false);
+    expect(rackOf(backToAuto.boxes[2])).toBe(1);
   });
 
   it('configure racks, drawers and boxes per drawer on a freezer and clamp boxes when shrunk', () => {

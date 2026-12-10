@@ -5,8 +5,8 @@ import { Dialog, openDialog } from '../ui/overlay';
 import { navigate, useNotebook } from '../notebook/store';
 import type { DocMeta } from '../notebook/model';
 import type { DocContextValue } from '../editor/context';
-import { relative } from '../lib/path';
-import { stockIcon } from './StocksPage';
+import { relative, safeDecode } from '../lib/path';
+import { stockIcon } from '../ui/scienceIcons';
 import type { StockItem } from './model';
 
 interface Pick {
@@ -68,9 +68,10 @@ export function StockPicker({
             setIndex(0);
           }}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') setIndex((i) => Math.min(list.length - 1, i + 1));
+            const visibleCount = Math.min(list.length, 100);
+            if (e.key === 'ArrowDown' && visibleCount > 0) setIndex((i) => Math.min(visibleCount - 1, i + 1));
             if (e.key === 'ArrowUp') setIndex((i) => Math.max(0, i - 1));
-            if (e.key === 'Enter' && list[index]) pick(list[index]);
+            if (e.key === 'Enter' && index >= 0 && index < visibleCount && list[index]) pick(list[index]);
           }}
         />
       </div>
@@ -141,7 +142,7 @@ export function openStockPicker(editor: Editor, ctx: DocContextValue) {
 
 /** Where a link to a stock goes: its collection, or (renamed since) wherever that ID lives now. */
 export function stockLinkTarget(target: string, fragment: string, docs: Record<string, DocMeta>): { path: string; id?: string } | null {
-  const id = decodeURIComponent(fragment.replace(/^#/, ''));
+  const id = safeDecode(fragment.replace(/^#/, ''));
   if (docs[target]?.kind === 'stocks') return { path: target, id: id || undefined };
   if (!id) return null;
   const owner = Object.values(docs).find((d) => d.kind === 'stocks' && d.stockItems?.some((s) => s.id === id));

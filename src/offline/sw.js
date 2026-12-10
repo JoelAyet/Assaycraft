@@ -27,6 +27,9 @@ const brokenCopy = () =>
     .then((old) => Promise.all(old.map((cache) => cache.match('index.html').then((hit) => !!hit && hit.redirected))))
     .then((found) => found.some(Boolean));
 
+const HEIC_ASSET = /^assets\/heic-to-/;
+const scopePath = new URL('./', self.registration.scope).pathname;
+
 // A built file's name carries a hash of its contents, so one an older version kept is the same file:
 // an update downloads only what changed (the PDF and HEIC readers are large and rarely change).
 const keptBefore = (file) => (file.startsWith('assets/') ? caches.match(file) : Promise.resolve(undefined));
@@ -39,14 +42,15 @@ self.addEventListener('install', (event) => {
       .then((cache) =>
         Promise.all(
           FILES.map((file) =>
-            keptBefore(file).then((kept) =>
-              kept
-                ? cache.put(file, kept)
-                : fetch(new Request(keyOf(file), { cache: 'reload' })).then((response) => {
-                    if (!response.ok) throw new Error(`Could not keep ${file} for offline use`);
-                    return Promise.resolve(plain(response)).then((copy) => cache.put(keyOf(file), copy));
-                  }),
-            ),
+            keptBefore(file).then((kept) => {
+              if (kept) return cache.put(file, kept);
+              // Optional HEIC decoder (~1.6 MB+): defer until needed online, unless carried over above.
+              if (HEIC_ASSET.test(file)) return undefined;
+              return fetch(new Request(keyOf(file), { cache: file.startsWith('assets/') ? 'force-cache' : 'reload' })).then((response) => {
+                if (!response.ok) throw new Error(`Could not keep ${file} for offline use`);
+                return Promise.resolve(plain(response)).then((copy) => cache.put(keyOf(file), copy));
+              });
+            }),
           ),
         ),
       )
@@ -76,13 +80,20 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
   // Calendar files (a private calendar link opened in the browser, another calendar fetched) are never the app.
   if (url.pathname.startsWith('/cal/') || url.pathname === '/ical') return;
-  // Opening the app (any address in it) gets the app page; its files come from the cache; anything else from the network.
-  const navigate = request.mode === 'navigate';
+  // Opening the app at root/index gets the cached app page; its files come from the cache (and deferred assets cache on first load).
+  const navigate = request.mode === 'navigate' && (url.pathname === scopePath || url.pathname === `${scopePath}index.html`);
   const key = navigate ? APP : request;
   event.respondWith(
-    caches
-      .open(CACHE)
-      .then((cache) => cache.match(key, { ignoreSearch: navigate }))
-      .then((hit) => (hit ? plain(hit) : fetch(request))),
+    caches.open(CACHE).then((cache) =>
+      cache.match(key, { ignoreSearch: navigate }).then((hit) => {
+        if (hit) return plain(hit);
+        return fetch(request).then((response) => {
+          if (!response.ok || !url.pathname.startsWith(`${scopePath}assets/`)) return response;
+          const copy = response.clone();
+          event.waitUntil(Promise.resolve(plain(copy)).then((c) => cache.put(request, c)));
+          return response;
+        });
+      }),
+    ),
   );
 });

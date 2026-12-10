@@ -53,11 +53,19 @@ function utcOf(t: Date): string {
   return `${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}T${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}${pad(t.getUTCSeconds())}Z`;
 }
 
-/** A short stable hash, for UIDs of pages without an ID. */
-function hash(s: string): string {
+/** A short stable 32-bit FNV-1a hash. */
+function hashInt(s: string): number {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return (h >>> 0).toString(36);
+  return h >>> 0;
+}
+const hash = (s: string) => hashInt(s).toString(36);
+
+/** Deterministic DTSTAMP seeded from created + calendar-only fields (ignoring prose d.modified bumps). */
+function dtStamp(created: string | undefined, key: string): string {
+  const base = Date.parse(created ?? '');
+  const ms = (Number.isFinite(base) ? base : 0) + (hashInt(key) % 31_536_000) * 1000;
+  return utcOf(new Date(ms));
 }
 
 export interface FeedOptions {
@@ -81,8 +89,8 @@ export function notebookCalendar(docs: Record<string, DocMeta>, opts: FeedOption
     for (const r of d.reminders ?? []) {
       if (r.done) continue;
       const lines = ['BEGIN:VEVENT', `UID:${d.id || hash(d.path)}-r${r.index}-${hash(r.text).slice(0, 6)}-${opts.feedId.slice(0, 8)}@assaycraft`];
-      const changed = Date.parse(d.modified ?? d.created ?? '');
-      lines.push(`DTSTAMP:${utcOf(new Date(Number.isFinite(changed) ? changed : 0))}`);
+      const remKey = [d.path, d.id, d.title, r.index, r.text, r.date, r.time ?? ''].join('\0');
+      lines.push(`DTSTAMP:${dtStamp(d.created, remKey)}`);
       if (r.time) lines.push(`DTSTART:${utcStamp(r.date, r.time)}`, 'DURATION:PT15M');
       else lines.push(`DTSTART;VALUE=DATE:${ymdCompact(r.date)}`, `DTEND;VALUE=DATE:${ymdCompact(nextDay(r.date))}`);
       lines.push(`SUMMARY:${icsText(r.text)}`);
@@ -98,9 +106,13 @@ export function notebookCalendar(docs: Record<string, DocMeta>, opts: FeedOption
     const columns = task ? (boardOf(d, docs)?.columns ?? []) : [];
     if (task && columns.length && columns[columns.length - 1].id === d.status) continue;
     const lines = ['BEGIN:VEVENT', `UID:${d.id || hash(d.path)}-${opts.feedId.slice(0, 8)}@assaycraft`];
-    // The last change of the page, so the file only changes when the plan does.
-    const changed = Date.parse(d.modified ?? d.created ?? '');
-    lines.push(`DTSTAMP:${utcOf(new Date(Number.isFinite(changed) ? changed : 0))}`);
+    const project = opts.projectOf(d.path);
+    const status = d.kind === 'entry' && d.status ? (opts.statuses.find((st) => st.id === d.status)?.name ?? d.status) : undefined;
+    // Only hash calendar-relevant fields so prose edits (d.modified) do not dirty the .ics file.
+    const calKey = [d.path, d.id, d.title, d.kind, span.start, span.end, d.time ?? '', d.endTime ?? '', project, status ?? '', d.status ?? ''].join(
+      '\0',
+    );
+    lines.push(`DTSTAMP:${dtStamp(d.created, calKey)}`);
     // Entries and tasks at their time, when they have one.
     const time = d.time;
     if (time) {
@@ -113,8 +125,6 @@ export function notebookCalendar(docs: Record<string, DocMeta>, opts: FeedOption
       lines.push(`DTSTART;VALUE=DATE:${ymdCompact(span.start)}`, `DTEND;VALUE=DATE:${ymdCompact(nextDay(span.end))}`);
     }
     lines.push(`SUMMARY:${icsText([d.kind === 'entry' ? d.id : '', d.title].filter(Boolean).join(' '))}`);
-    const project = opts.projectOf(d.path);
-    const status = d.kind === 'entry' && d.status ? (opts.statuses.find((st) => st.id === d.status)?.name ?? d.status) : undefined;
     const about = [project && `Project: ${project}`, status && `Status: ${status}`, task && 'Task'].filter(Boolean).join('\n');
     if (about) lines.push(`DESCRIPTION:${icsText(about)}`);
     if (d.status === 'cancelled' || d.status === 'failed') lines.push('STATUS:CANCELLED');

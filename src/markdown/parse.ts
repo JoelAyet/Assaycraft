@@ -20,7 +20,7 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 import { docSchema } from '../editor/schema';
 import { parseRef } from '../sheet/refs';
 import { CELL_COLORS, normalizeSheet, type SheetData } from '../sheet/model';
-import { extname, isRelativeFileLink, safeDecode } from '../lib/path';
+import { extname, isRelativeFileLink, safeDecode, splitFragment } from '../lib/path';
 import { bufferFromTable } from '../buffer/calc';
 import { normalizePlate, plateFromTable } from '../plate/model';
 import { normalizeResult, resultFromTable } from '../result/model';
@@ -151,13 +151,18 @@ function collectListItems(tokens: Token[], start: number): { items: { text: stri
     if (t.type === tokens[start].type.replace('_open', '_close') && t.level === level) break;
     if (t.type !== 'list_item_open' || t.level !== level + 1) continue;
     const inline = tokens[j + 2]?.type === 'inline' && tokens[j + 1]?.type === 'paragraph_open' ? tokens[j + 2] : null;
-    const kids = (inline?.children ?? []).filter((k) => !isBlank(k));
+    const rawKids = inline?.children ?? [];
+    let startIdx = 0;
+    while (startIdx < rawKids.length && isBlank(rawKids[startIdx])) startIdx++;
+    let endIdx = rawKids.length;
+    while (endIdx > startIdx && isBlank(rawKids[endIdx - 1])) endIdx--;
+    const trimmed = rawKids.slice(startIdx, endIdx);
     const linked =
-      kids.length >= 2 &&
-      kids[0].type === 'link_open' &&
-      kids[kids.length - 1].type === 'link_close' &&
-      !kids.slice(1, -1).some((k) => k.type === 'link_open');
-    items.push(linked ? { text: inlineText(kids.slice(1, -1)), href: kids[0].attrGet('href') ?? '' } : { text: inlineText(inline?.children ?? []) });
+      trimmed.length >= 2 &&
+      trimmed[0].type === 'link_open' &&
+      trimmed[trimmed.length - 1].type === 'link_close' &&
+      !trimmed.slice(1, -1).some((k) => k.type === 'link_open');
+    items.push(linked ? { text: inlineText(trimmed.slice(1, -1)), href: trimmed[0].attrGet('href') ?? '' } : { text: inlineText(rawKids) });
   }
   return { items, end: j };
 }
@@ -187,7 +192,7 @@ function paragraphBlocks(b: Builder, inline: Token): Token[] | null {
     const href = kids[0].attrGet('href') ?? '';
     // A link to a page is a link; a Markdown file added to an entry (in its attachments folder) is a file.
     if (!isRelativeFileLink(href)) return null;
-    const file = safeDecode(href.split('#')[0]);
+    const [file] = splitFragment(safeDecode(href));
     if (extname(file) === '.md' && !/(^|\/)attachments\//.test(file)) return null;
     const name = inner.map((t) => t.content).join('');
     return [b.token('attachment', { src: safeDecode(href), name })];
@@ -330,11 +335,12 @@ function stripLeadingText(children: Token[], n: number) {
   if (children[0]?.type === 'softbreak') children.shift();
 }
 
-function convertTaskLists(tokens: Token[]) {
+function convertTaskLists(tokens: Token[], TokenCtor: new (type: string, tag: string, nesting: Token['nesting']) => Token) {
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i].type !== 'bullet_list_open') continue;
-    const level = tokens[i].level;
-    const items: number[] = [];
+    const openTok = tokens[i];
+    const level = openTok.level;
+    const ranges: { start: number; end: number; isTask: boolean }[] = [];
     let close = -1;
     for (let j = i + 1; j < tokens.length; j++) {
       const t = tokens[j];
@@ -342,30 +348,54 @@ function convertTaskLists(tokens: Token[]) {
         close = j;
         break;
       }
-      if (t.type === 'list_item_open' && t.level === level + 1) items.push(j);
+      if (t.type === 'list_item_open' && t.level === level + 1) {
+        let itemEnd = j + 1;
+        while (itemEnd < tokens.length && !(tokens[itemEnd].type === 'list_item_close' && tokens[itemEnd].level === level + 1)) itemEnd++;
+        const isTask = tokens[j + 1]?.type === 'paragraph_open' && tokens[j + 2]?.type === 'inline' && TASK_RE.test(tokens[j + 2].content);
+        ranges.push({ start: j, end: itemEnd, isTask });
+        j = itemEnd;
+      }
     }
-    if (close < 0 || !items.length) continue;
-    const isTask = items.every(
-      (j) => tokens[j + 1]?.type === 'paragraph_open' && tokens[j + 2]?.type === 'inline' && TASK_RE.test(tokens[j + 2].content),
-    );
-    if (!isTask) continue;
-    tokens[i].type = 'task_list_open';
-    tokens[close].type = 'task_list_close';
-    for (const j of items) {
-      const item = tokens[j];
-      const inline = tokens[j + 2];
+    if (close < 0 || !ranges.length || !ranges.some((r) => r.isTask)) continue;
+    const makeTask = (r: { start: number; end: number }) => {
+      const item = tokens[r.start];
+      const inline = tokens[r.start + 2];
       const m = TASK_RE.exec(inline.content)!;
       item.type = 'task_item_open';
       item.meta = { checked: m[1] !== ' ' };
       inline.content = inline.content.slice(m[0].length);
       stripLeadingText(inline.children ?? [], m[0].length);
-      for (let k = j + 1; k < close; k++) {
-        if (tokens[k].type === 'list_item_close' && tokens[k].level === item.level) {
-          tokens[k].type = 'task_item_close';
-          break;
-        }
-      }
+      tokens[r.end].type = 'task_item_close';
+    };
+    if (ranges.every((r) => r.isTask)) {
+      openTok.type = 'task_list_open';
+      tokens[close].type = 'task_list_close';
+      for (const r of ranges) makeTask(r);
+      continue;
     }
+    const replacement: Token[] = [];
+    let runStart = 0;
+    while (runStart < ranges.length) {
+      const runIsTask = ranges[runStart].isTask;
+      let runEnd = runStart;
+      while (runEnd < ranges.length && ranges[runEnd].isTask === runIsTask) runEnd++;
+      const listOpen = new TokenCtor(runIsTask ? 'task_list_open' : 'bullet_list_open', 'ul', 1);
+      listOpen.level = level;
+      listOpen.block = true;
+      listOpen.markup = openTok.markup;
+      replacement.push(listOpen);
+      for (let k = runStart; k < runEnd; k++) {
+        if (runIsTask) makeTask(ranges[k]);
+        replacement.push(...tokens.slice(ranges[k].start, ranges[k].end + 1));
+      }
+      const listClose = new TokenCtor(runIsTask ? 'task_list_close' : 'bullet_list_close', 'ul', -1);
+      listClose.level = level;
+      listClose.block = true;
+      listClose.markup = openTok.markup;
+      replacement.push(listClose);
+      runStart = runEnd;
+    }
+    tokens.splice(i, close - i + 1, ...replacement);
   }
 }
 
@@ -395,13 +425,16 @@ function assaycraftRule(state: StateCore) {
       }
       if (gc?.type === 'table') {
         tableMeta = gc.data;
+        imageMarks = null;
         continue;
       }
       if (gc?.type === 'buffer') {
         bufferMeta = gc.data;
+        imageMarks = null;
         continue;
       }
       if (gc?.type === 'plate') {
+        imageMarks = null;
         // Its table follows; a plate without one (cut off by hand) is still a plate.
         if (src[i + 1]?.type === 'table_open') plateMeta = gc.data;
         else out.push(b.token('plate', normalizePlate({ ...gc.data, wells: {} })));
@@ -411,6 +444,7 @@ function assaycraftRule(state: StateCore) {
         tableMeta = null;
         bufferMeta = null;
         plateMeta = null;
+        imageMarks = null;
         let res = normalizeResult(gc.data);
         if (src[i + 1]?.type === 'paragraph_open' && src[i + 2]?.type === 'inline' && src[i + 3]?.type === 'paragraph_close') {
           const pBlocks = paragraphBlocks(b, src[i + 2]);
@@ -427,6 +461,7 @@ function assaycraftRule(state: StateCore) {
       if (gc?.type === 'flow') {
         tableMeta = null;
         bufferMeta = null;
+        imageMarks = null;
         if (src[i + 1]?.type === 'ordered_list_open') {
           const { items, end } = collectListItems(src, i + 1);
           out.push(b.token('flow', flowFromItems(items, gc.data)));
@@ -438,12 +473,14 @@ function assaycraftRule(state: StateCore) {
         out.push(b.token('calendar_week', { week: typeof gc.data.week === 'string' ? gc.data.week : null }));
         tableMeta = null;
         bufferMeta = null;
+        imageMarks = null;
         continue;
       }
       if (gc?.type === 'include') {
         const ref = String(gc.data.id ?? gc.data.ref ?? '');
         out.push(b.token('include', { ref, name: String(gc.data.name ?? ref) }));
         tableMeta = null;
+        imageMarks = null;
         continue;
       }
       // An empty line kept by the serializer.
@@ -451,11 +488,15 @@ function assaycraftRule(state: StateCore) {
         out.push(new state.Token('paragraph_open', 'p', 1), new state.Token('paragraph_close', 'p', -1));
         tableMeta = null;
         bufferMeta = null;
+        imageMarks = null;
         continue;
       }
       const imgs = imagesFromHtml(b, t.content);
       if (imgs) out.push(...withMarks(imgs));
-      else out.push(b.token('raw_block', null, t.content.replace(/\s+$/, '')));
+      else {
+        imageMarks = null;
+        out.push(b.token('raw_block', null, t.content.replace(/\s+$/, '')));
+      }
       tableMeta = null;
       bufferMeta = null;
       continue;
@@ -472,6 +513,7 @@ function assaycraftRule(state: StateCore) {
       tableMeta = null;
       bufferMeta = null;
       plateMeta = null;
+      imageMarks = null;
       i = end;
       continue;
     }
@@ -485,10 +527,11 @@ function assaycraftRule(state: StateCore) {
         continue;
       }
     }
+    imageMarks = null;
     if (t.type === 'inline' && t.children) t.children = transformInline(state, t.children);
     out.push(t);
   }
-  convertTaskLists(out);
+  convertTaskLists(out, state.Token);
   state.tokens = out;
 }
 

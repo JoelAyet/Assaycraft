@@ -32,7 +32,7 @@ export function Popover({ anchor, onClose, placement = 'bottom-start', children,
     let top = placement === 'top-start' ? r.top - h - 4 : placement === 'right-start' ? r.top : r.bottom + 4;
     if (top + h > vh - 8) top = Math.max(8, r.top - h - 4);
     if (top < 8) top = 8;
-    left = Math.min(Math.max(8, left), vw - w - 8);
+    left = Math.max(8, Math.min(left, vw - w - 8));
     setPos({ left, top });
   }, [anchor, placement]);
 
@@ -87,9 +87,10 @@ export function usePopover<T extends HTMLElement = HTMLButtonElement>(): {
 }
 
 export interface MenuEntry {
-  label: string;
+  label: ReactNode;
   icon?: ReactNode;
   hint?: string;
+  trailing?: ReactNode;
   danger?: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -97,13 +98,13 @@ export interface MenuEntry {
 
 /** A row of small icon-only choices (colors, say): each named by its label, which shows as a tooltip. */
 export interface MenuRow {
-  row: (MenuEntry & { checked?: boolean })[];
+  row: (Omit<MenuEntry, 'label'> & { label: string; checked?: boolean })[];
 }
 
 export type MenuItemSpec = MenuEntry | 'sep' | { heading: string } | MenuRow;
 
 /** Where focus was before a menu opened: it goes back there when the menu closes (if nothing else took it). */
-function restoreFocus(to: HTMLElement | null | undefined) {
+export function restoreFocus(to: HTMLElement | null | undefined) {
   requestAnimationFrame(() => {
     const now = document.activeElement;
     if (to?.isConnected && (!now || now === document.body)) to.focus();
@@ -183,6 +184,7 @@ export function MenuList({ items, onClose }: { items: MenuItemSpec[]; onClose: (
             {it.icon}
             <span>{it.label}</span>
             {it.hint && <span className="menu-hint">{it.hint}</span>}
+            {it.trailing}
           </button>
         );
       })}
@@ -315,6 +317,8 @@ export function useSheetFocus(ref: RefObject<HTMLElement | null>, active: boolea
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (document.querySelector('.dialog-backdrop, .popover')) return;
+        const sheets = document.querySelectorAll('.gc-sheet, .gc-peek:not(.is-split)');
+        if (sheets.length && sheets[sheets.length - 1] !== el) return;
         e.preventDefault();
         close.current();
       } else if (e.key === 'Tab') {
@@ -348,35 +352,39 @@ export function useSheetFocus(ref: RefObject<HTMLElement | null>, active: boolea
   }, [ref, active]);
 }
 
-/** Dialogs open now: while there is one, the page behind it cannot be reached (inert). */
-let openModals = 0;
-function setBackgroundInert(on: boolean) {
+/** Dialogs open now: while there is one, everything behind the topmost modal cannot be reached (inert). */
+function syncModalInert(closing?: HTMLElement | null) {
+  const backdrops = Array.from(document.querySelectorAll<HTMLElement>('.dialog-backdrop')).filter((b) => b !== closing);
+  const hasModal = backdrops.length > 0;
   // Everything the app shows, except the toasts (whose Undo or Try again stay at hand).
-  for (const el of document.querySelectorAll<HTMLElement>('#root > *:not(.toasts)')) el.inert = on;
+  for (const el of document.querySelectorAll<HTMLElement>('#root > *:not(.toasts)')) el.inert = hasModal;
+  backdrops.forEach((b, i) => {
+    b.inert = i < backdrops.length - 1;
+  });
 }
 
 /**
  * Keyboard focus belongs to the dialog on top: it starts there, Tab and Shift+Tab go round inside it
  * (a menu opened from it keeps its own), and on closing it goes back to what opened the dialog.
  */
-function useModalFocus(backdrop: RefObject<HTMLDivElement | null>, dialog: RefObject<HTMLDivElement | null>) {
+export function useModalFocus(backdrop: RefObject<HTMLDivElement | null>, dialog: RefObject<HTMLDivElement | null>) {
   // What had focus before the dialog (read while it renders, before a field of it takes focus).
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
   useEffect(() => {
+    const b = backdrop.current;
     const d = dialog.current;
     if (!d) return;
-    openModals++;
-    setBackgroundInert(true);
+    syncModalInert();
     // A field with autoFocus already has it; otherwise the dialog itself.
     if (!d.contains(document.activeElement)) d.focus({ preventScroll: true });
     const onTop = () => {
       const all = document.querySelectorAll('.dialog-backdrop');
-      return all[all.length - 1] === backdrop.current;
+      return all[all.length - 1] === b;
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Tab' || !onTop()) return;
       const active = document.activeElement;
-      if (active instanceof Element && !d.contains(active) && active.closest('.popover, .gc-palette, .gc-tour, .toasts')) return;
+      if (active instanceof Element && !d.contains(active) && active.closest('.popover, .gc-tour, .toasts')) return;
       const items = [...d.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
       e.preventDefault();
       if (!items.length) return d.focus();
@@ -387,8 +395,8 @@ function useModalFocus(backdrop: RefObject<HTMLDivElement | null>, dialog: RefOb
     document.addEventListener('keydown', onKey, true);
     return () => {
       document.removeEventListener('keydown', onKey, true);
-      openModals = Math.max(0, openModals - 1);
-      if (!openModals) setBackgroundInert(false);
+      if (b) b.inert = false;
+      syncModalInert(b);
       // Back to what opened it, unless the dialog's work already put focus somewhere (a new page's
       // title). Not into the text of a page: its editor puts the cursor back where it was itself
       // (focusing the text from here would move the cursor to its start).

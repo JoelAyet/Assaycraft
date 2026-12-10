@@ -112,6 +112,9 @@ export class HashCache {
   toJSON() {
     return Object.fromEntries(this.map);
   }
+  merge(init: Record<string, { s: number; m: number; h: Hash }>) {
+    for (const [k, v] of Object.entries(init)) if (!this.map.has(k)) this.map.set(k, v);
+  }
 }
 
 async function readBytes(v: Vault, path: string): Promise<Uint8Array<ArrayBuffer>> {
@@ -134,9 +137,9 @@ async function walk(v: Vault): Promise<{ files: string[]; dirs: string[] }> {
   return { files, dirs };
 }
 
-const TEXT = /\.(md|markdown|json|txt|csv|tsv)$/i;
+const INTERNAL_JSON = /^(assaycraft|labcraft|genecraft)\.json$|^\.trash\/trash\.json$|(^|\/)Stocks\/freezers\.json$/i;
 /** Files whose versions can be kept in a page's history (and so resolved to the latest). */
-const isText = (path: string) => TEXT.test(path);
+const isText = (path: string) => /\.(md|markdown)$/i.test(path) || INTERNAL_JSON.test(path);
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function concat(pieces: Uint8Array[]): Uint8Array<ArrayBuffer> {
@@ -171,7 +174,7 @@ function parts<T>(items: T[]): T[][] {
 
 /** When a page says it was last edited (its front matter's `modified`), in ms; undefined if it does not say. */
 export function editedAt(bytes: Uint8Array): number | undefined {
-  const head = new TextDecoder().decode(bytes.subarray(0, 4096));
+  const head = new TextDecoder().decode(bytes.subarray(0, 65536));
   const fm = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(head);
   const m = fm && /^modified:\s*['"]?([^'"\r\n]+?)['"]?\s*$/m.exec(fm[1]);
   const t = m ? Date.parse(m[1]) : NaN;
@@ -786,7 +789,7 @@ export class SyncEngine {
     const raw = this.o.vault.raw;
     const path = (header.path as string).normalize('NFC');
     const rp = this.rawPath(path);
-    if (header.dir) {
+    if (header.dir && !(await raw.stat(rp))) {
       // File by file: what was changed or added here since stays (and goes back to the other side).
       const kept: string[] = [];
       const removed: string[] = [];
@@ -874,7 +877,7 @@ export class SyncEngine {
     const rp = this.rawPath(path);
     if (this.o.beforeOverwrite && (await raw.stat(rp))) await this.o.beforeOverwrite(rp, when);
     let data: string | Uint8Array<ArrayBuffer> = bytes;
-    if (TEXT.test(path)) {
+    if (isText(path)) {
       try {
         data = utf8.decode(bytes);
       } catch {

@@ -98,13 +98,20 @@ function SubtemplatePicker({ close, editor, ctx }: { close: () => void; editor: 
   };
 
   const choose = async (d: DocMeta) => {
+    if (busy) return;
     if (inTemplate && mode === 'reference') {
       insertBlocks(editor, { type: 'include', attrs: { ref: d.id, name: d.title } });
       close();
       return;
     }
     if (inTemplate) return insertCopy(d, null);
-    const { variables } = await templateVariables(d.path);
+    setBusy(true);
+    let variables: TemplateVariable[] = [];
+    try {
+      ({ variables } = await templateVariables(d.path));
+    } finally {
+      setBusy(false);
+    }
     if (!variables.length) return insertCopy(d, {});
     setChosen(d);
     setVars(variables);
@@ -170,6 +177,7 @@ function SubtemplatePicker({ close, editor, ctx }: { close: () => void; editor: 
         {list.map((d, i) => (
           <button
             key={d.path}
+            disabled={busy}
             className={`gc-picker-item ${i === index ? 'active' : ''}`}
             onMouseEnter={() => setIndex(i)}
             onClick={() => void choose(d)}

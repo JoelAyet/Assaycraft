@@ -45,11 +45,16 @@ export function spanLength(start: number, end: number, seqLength: number): numbe
 
 /**
  * Overall start/end of a feature. Segments are in written order; on a circular sequence a
- * descending step means the feature runs across the origin.
+ * descending step means the feature runs across the origin (except non-wrapping 5'->3' minus-strand exons).
  */
-export function featureBounds(segments: SeqSegment[], circular: boolean): { start: number; end: number } {
+export function featureBounds(segments: SeqSegment[], circular: boolean, strand: Strand = 1): { start: number; end: number } {
+  if (!segments.length) return { start: 0, end: 0 };
   if (segments.length === 1) return { start: segments[0].start, end: segments[0].end };
-  const wraps = circular && segments.some((s, i) => s.end <= s.start || (i > 0 && s.start < segments[i - 1].start));
+  const descendingMinus =
+    strand === -1 &&
+    segments.every((s, i) => s.end > s.start && (i === 0 || s.end <= segments[i - 1].start)) &&
+    segments[segments.length - 1].start > 0;
+  const wraps = circular && !descendingMinus && segments.some((s, i) => s.end <= s.start || (i > 0 && s.start < segments[i - 1].start));
   if (wraps) return { start: segments[0].start, end: segments[segments.length - 1].end };
   return { start: Math.min(...segments.map((s) => s.start)), end: Math.max(...segments.map((s) => s.end)) };
 }

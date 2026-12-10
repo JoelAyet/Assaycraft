@@ -5,6 +5,7 @@
  * other backlink.
  */
 import type { ColorName, DocMeta } from '../notebook/model';
+import { safeDecode } from '../lib/path';
 
 export interface RefInfo {
   title: string;
@@ -97,7 +98,7 @@ export function citationKey(info: Pick<RefInfo, 'authors' | 'year' | 'title' | '
 /** What was typed in "DOI or PubMed ID": a DOI (also inside a doi.org link) or a PMID (also a PubMed link). */
 export function parseIdentifier(input: string): { kind: 'doi' | 'pmid'; value: string } | null {
   const t = input.trim();
-  const doi = /(10\.\d{4,9}\/[^\s"<>]+)/i.exec(decodeURIComponent(t));
+  const doi = /(10\.\d{4,9}\/[^\s"<>]+)/i.exec(safeDecode(t));
   if (doi) return { kind: 'doi', value: doi[1].replace(/[.,;]+$/, '') };
   const pubmed = /(?:pubmed\.ncbi\.nlm\.nih\.gov\/|pmid:?\s*)(\d{1,9})/i.exec(t) ?? /^(\d{1,9})$/.exec(t);
   if (pubmed) return { kind: 'pmid', value: pubmed[1] };
@@ -199,61 +200,134 @@ function bibText(v: string): string {
 
 /** Entries of a BibTeX file (as exported by Zotero, Mendeley, Google Scholar…). */
 export function parseBibtex(text: string): RefInfo[] {
+  const src = text.replace(/^\uFEFF/, '');
   const out: RefInfo[] = [];
-  const re = /@(\w+)\s*\{\s*([^,\s]*)\s*,/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
-    if (/^(comment|string|preamble)$/i.test(m[1])) continue;
-    // Read fields until the brace that closes the entry.
-    let i = re.lastIndex;
+  let pos = 0;
+  const skipWsAndComments = (i: number, inEntry = false) => {
+    while (i < src.length) {
+      if (/\s/.test(src[i]) || (inEntry && src[i] === ',')) {
+        i++;
+        continue;
+      }
+      if (src[i] === '%') {
+        const nl = src.indexOf('\n', i);
+        i = nl < 0 ? src.length : nl + 1;
+        continue;
+      }
+      break;
+    }
+    return i;
+  };
+  const skipBalanced = (i: number) => {
+    let d = 1;
+    while (i < src.length && d > 0) {
+      if (src[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      if (src[i] === '{') d++;
+      else if (src[i] === '}') d--;
+      i++;
+    }
+    return i;
+  };
+  while (pos < src.length) {
+    pos = skipWsAndComments(pos);
+    if (pos >= src.length) break;
+    if (src[pos] !== '@') {
+      const nl = src.indexOf('\n', pos);
+      const nextAt = src.indexOf('@', pos + 1);
+      if (nextAt < 0) break;
+      pos = nl >= 0 && nl < nextAt ? nl + 1 : nextAt;
+      continue;
+    }
+    const head = /@(\w+)\s*\{/y;
+    head.lastIndex = pos;
+    const hm = head.exec(src);
+    if (!hm) {
+      pos++;
+      continue;
+    }
+    let i = head.lastIndex;
+    if (/^(comment|string|preamble)$/i.test(hm[1])) {
+      pos = skipBalanced(i);
+      continue;
+    }
+    const km = /\s*([^,\s{}]*)\s*,/y;
+    km.lastIndex = i;
+    const keyMatch = km.exec(src);
+    if (!keyMatch) {
+      pos = skipBalanced(i);
+      continue;
+    }
+    const key = keyMatch[1];
+    i = km.lastIndex;
     let depth = 1;
     const fields: Record<string, string> = {};
-    while (i < text.length && depth > 0) {
-      const f = /\s*([A-Za-z][\w-]*)\s*=\s*/y;
+    while (i < src.length && depth > 0) {
+      i = skipWsAndComments(i, true);
+      if (i >= src.length) break;
+      if (src[i] === '}') {
+        depth--;
+        i++;
+        break;
+      }
+      const f = /([A-Za-z][\w-]*)\s*=\s*/y;
       f.lastIndex = i;
-      const name = f.exec(text);
+      const name = f.exec(src);
       if (!name) {
-        if (text[i] === '}') depth--;
+        if (src[i] === '{') depth++;
+        else if (src[i] === '}') depth--;
         i++;
         continue;
       }
       i = f.lastIndex;
       let value = '';
-      if (text[i] === '{') {
+      if (src[i] === '{') {
         let d = 0;
         const start = i;
-        for (; i < text.length; i++) {
-          if (text[i] === '{') d++;
-          else if (text[i] === '}' && --d === 0) break;
+        while (i < src.length) {
+          if (src[i] === '\\') {
+            i += 2;
+            continue;
+          }
+          if (src[i] === '{') d++;
+          else if (src[i] === '}' && --d === 0) break;
+          i++;
         }
-        value = text.slice(start + 1, i);
-        i++;
-      } else if (text[i] === '"') {
+        value = src.slice(start + 1, i);
+        if (i < src.length) i++;
+      } else if (src[i] === '"') {
         // A quoted value ends at the first quote outside braces ("M{\"u}ller").
         let d = 0;
         let end = i + 1;
-        for (; end < text.length; end++) {
-          if (text[end] === '{') d++;
-          else if (text[end] === '}') d--;
-          else if (text[end] === '"' && d <= 0 && text[end - 1] !== '\\') break;
+        while (end < src.length) {
+          if (src[end] === '\\') {
+            end += 2;
+            continue;
+          }
+          if (src[end] === '{') d++;
+          else if (src[end] === '}') d = Math.max(0, d - 1);
+          else if (src[end] === '"' && d <= 0) break;
+          end++;
         }
-        value = text.slice(i + 1, end);
-        i = end + 1;
+        value = src.slice(i + 1, end);
+        i = end < src.length ? end + 1 : src.length;
       } else {
         const bare = /[^,}\s]+/y;
         bare.lastIndex = i;
-        value = bare.exec(text)?.[0] ?? '';
+        value = bare.exec(src)?.[0] ?? '';
         i = bare.lastIndex || i + 1;
       }
       fields[name[1].toLowerCase()] = value;
     }
-    re.lastIndex = i;
+    pos = i;
     const authors = (fields.author ?? '')
       .split(/\s+and\s+/i)
       .map((a) => normalizeAuthor(bibText(a)))
       .filter(Boolean);
     out.push({
-      key: m[2],
+      key,
       title: bibText(fields.title ?? ''),
       authors,
       year: /\d{4}/.exec(fields.year ?? fields.date ?? '')?.[0],
@@ -274,7 +348,7 @@ export function parseBibtex(text: string): RefInfo[] {
 export function parseRis(text: string): RefInfo[] {
   const out: RefInfo[] = [];
   let cur: Record<string, string[]> | null = null;
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const m = /^([A-Z][A-Z0-9])\s{1,2}-\s?(.*)$/.exec(line);
     if (!m) continue;
     const [, tag, value] = m;

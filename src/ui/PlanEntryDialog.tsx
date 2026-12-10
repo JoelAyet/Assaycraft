@@ -40,7 +40,8 @@ function PlanEntryDialog({ close, initial }: { close: () => void; initial: PlanI
         .sort((a, b) => a.title.localeCompare(b.title)),
     [docs],
   );
-  const defaultFolder = initial.folder ?? (lastFolder() && folders.includes(lastFolder()!) ? lastFolder()! : (folders[0] ?? LAYOUT.projects));
+  const allFolders = [LAYOUT.projects, ...folders];
+  const defaultFolder = initial.folder ?? (lastFolder() && allFolders.includes(lastFolder()!) ? lastFolder()! : (folders[0] ?? LAYOUT.projects));
   const [title, setTitle] = useState(initial.title ?? '');
   const [date, setDate] = useState(initial.date ?? localDate());
   const [end, setEnd] = useState(initial.end ?? '');
@@ -169,7 +170,7 @@ function PlanEntryDialog({ close, initial }: { close: () => void; initial: PlanI
           <div className="field">
             <label htmlFor="plan-folder">Project / folder</label>
             <select id="plan-folder" className="select" value={folder} onChange={(e) => setFolder(e.target.value)}>
-              {folders.map((f) => (
+              {allFolders.map((f) => (
                 <option key={f} value={f}>
                   {folderLabel(f)}
                 </option>

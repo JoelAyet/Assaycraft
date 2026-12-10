@@ -78,10 +78,19 @@ const MAX_FEED = 2 * 1024 * 1024;
 
 /** Refuse obvious loopback / link-local / private hosts before fetching. */
 function isBlockedHost(hostname: string): boolean {
-  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const h = hostname
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '')
+    .toLowerCase();
   if (!h || h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::') return true;
-  if (/^(0\.|127\.|10\.|169\.254\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return true;
-  if (/^(fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|::ffff:)/i.test(h)) return true;
+  if (/^\d+$|^0x/i.test(h)) return true;
+  if (
+    /^(0\.|127\.|10\.|169\.254\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|172\.(1[6-9]|2\d|3[01])\.|198\.1[89]\.|2(2[4-9]|[3-5]\d)\.)/.test(
+      h,
+    )
+  )
+    return true;
+  if (/^(fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|ff[0-9a-f]{2}:|64:ff9b:|::ffff:)/i.test(h)) return true;
   return false;
 }
 
@@ -121,18 +130,34 @@ async function passCalendar(request: Request): Promise<Response> {
   } catch {
     return text('That is not a web address.', 400);
   }
-  if (target.protocol !== 'https:' && target.protocol !== 'http:') return text('Calendar addresses start with https:// (or webcal://).', 400);
-  if (isBlockedHost(target.hostname)) return text('Calendars cannot be read from private or local addresses.', 403);
-  let res: Response;
-  try {
-    res = await fetch(target.href, {
-      headers: { accept: 'text/calendar, text/plain;q=0.9, */*;q=0.5', 'user-agent': 'Assaycraft (assaycraftlab.com) calendar reader' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(15000),
-    });
-  } catch {
-    return text('The calendar’s server did not answer.', 504);
+  const signal = AbortSignal.timeout(15000);
+  let res: Response | null = null;
+  for (let hop = 0; hop <= 5; hop++) {
+    if (target.protocol !== 'https:' && target.protocol !== 'http:') return text('Calendar addresses start with https:// (or webcal://).', 400);
+    if (isBlockedHost(target.hostname)) return text('Calendars cannot be read from private or local addresses.', 403);
+    try {
+      res = await fetch(target.href, {
+        headers: { accept: 'text/calendar, text/plain;q=0.9, */*;q=0.5', 'user-agent': 'Assaycraft (assaycraftlab.com) calendar reader' },
+        redirect: 'manual',
+        signal,
+      });
+    } catch {
+      return text('The calendar’s server did not answer.', 504);
+    }
+    const loc = res.headers.get('location');
+    if (res.status >= 300 && res.status < 400 && loc) {
+      await res.body?.cancel().catch(() => {});
+      if (hop === 5) return text('The calendar’s address redirects too many times.', 502);
+      try {
+        target = new URL(loc, target);
+      } catch {
+        return text('The calendar’s server redirected to an address that does not work.', 502);
+      }
+      continue;
+    }
+    break;
   }
+  if (!res) return text('The calendar’s server did not answer.', 504);
   if (!res.ok || !res.body)
     return text(
       res.status === 404 ? 'There is no calendar at that address (it may have been reset).' : `The calendar’s server said ${res.status}.`,

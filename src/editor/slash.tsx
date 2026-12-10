@@ -1,6 +1,7 @@
 import { Extension, type Editor, type Range } from '@tiptap/core';
 import { Suggestion, exitSuggestion } from '@tiptap/suggestion';
-import { PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
@@ -14,9 +15,10 @@ interface SlashState {
   query: string;
   pick: ((item: BlockCommand) => void) | null;
   close: (() => void) | null;
+  owner: EditorView | null;
 }
 
-export const useSlash = create<SlashState>(() => ({ open: false, items: [], index: 0, rect: null, query: '', pick: null, close: null }));
+export const useSlash = create<SlashState>(() => ({ open: false, items: [], index: 0, rect: null, query: '', pick: null, close: null, owner: null }));
 
 export interface SlashOptions {
   commands: () => BlockCommand[];
@@ -70,6 +72,7 @@ export const SlashCommands = Extension.create<SlashOptions>({
               rect: props.clientRect?.() ?? null,
               pick: (item) => props.command(item),
               close: () => exitSuggestion(view, slashKey),
+              owner: view,
             });
           },
           onUpdate: (props) => {
@@ -77,7 +80,7 @@ export const SlashCommands = Extension.create<SlashOptions>({
             else if (props.query.length - found >= GIVE_UP) {
               // Nothing matches what is being typed: it was not meant for the menu.
               const view = props.editor.view;
-              setTimeout(() => exitSuggestion(view, slashKey));
+              setTimeout(() => !view.isDestroyed && exitSuggestion(view, slashKey));
             }
             useSlash.setState((s) => ({
               items: props.items,
@@ -85,6 +88,7 @@ export const SlashCommands = Extension.create<SlashOptions>({
               index: props.query === s.query ? Math.min(s.index, Math.max(0, props.items.length - 1)) : 0,
               rect: props.clientRect?.() ?? s.rect,
               pick: (item) => props.command(item),
+              owner: props.editor.view,
             }));
           },
           onKeyDown: ({ event }) => {
@@ -107,15 +111,27 @@ export const SlashCommands = Extension.create<SlashOptions>({
               return false;
             }
             if (event.key === 'Escape') {
-              // Keep Escape from also closing a surrounding panel.
+              // Keep Escape from also closing a surrounding panel, and clear suggestion decoration state.
               event.stopPropagation();
-              useSlash.setState({ open: false });
+              s.close?.();
+              useSlash.setState({ open: false, rect: null, pick: null, close: null, query: '', owner: null });
               return true;
             }
             return false;
           },
-          onExit: () => useSlash.setState({ open: false, rect: null, pick: null, close: null, query: '' }),
+          onExit: () => useSlash.setState({ open: false, rect: null, pick: null, close: null, query: '', owner: null }),
         }),
+      }),
+      new Plugin({
+        view(editorView) {
+          return {
+            destroy() {
+              if (useSlash.getState().owner === editorView) {
+                useSlash.setState({ open: false, rect: null, pick: null, close: null, query: '', owner: null });
+              }
+            },
+          };
+        },
       }),
     ];
   },

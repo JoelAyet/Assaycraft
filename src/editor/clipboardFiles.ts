@@ -4,11 +4,13 @@
  * copied into that entry's own attachments folder and the block points at the copy. Links in the
  * text keep pointing at the same file or page, written from the new entry's folder.
  */
+import { Extension } from '@tiptap/core';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Vault } from '../fs/types';
-import { copyFile, uniquePath } from '../fs/ops';
-import { basename, isInside, isRelativeFileLink, join, relative, splitFragment, stem } from '../lib/path';
+import { copyFile, releasePath, uniquePath } from '../fs/ops';
+import { basename, encodeLinkPath, isInside, isRelativeFileLink, join, relative, splitFragment, stem } from '../lib/path';
 import { LAYOUT } from '../notebook/model';
 import type { DocContextValue } from './context';
 
@@ -19,6 +21,93 @@ type Ctx = Pick<DocContextValue, 'vault' | 'folder' | 'docId' | 'path'>;
 
 /** Notebooks open in this tab, by id: a file copied from one can be copied into another. */
 const openVaults = new Map<string, Vault>();
+
+/** Adopted paste placeholder -> local relative href replacements, keyed by "<vaultId>:<docPath>", so Redo restores adopted paths. */
+const adoptedByDoc = new Map<string, Map<string, string>>();
+const adoptedPluginKey = new PluginKey('gc-adopted-paste');
+
+function recordAdopted(ctx: Pick<Ctx, 'vault' | 'path'>, moved: ReadonlyMap<string, string>) {
+  const key = `${ctx.vault.id}:${ctx.path}`;
+  let entry = adoptedByDoc.get(key);
+  if (!entry) {
+    if (adoptedByDoc.size > 50) {
+      const oldest = adoptedByDoc.keys().next().value;
+      if (oldest !== undefined) adoptedByDoc.delete(oldest);
+    }
+    entry = new Map();
+    adoptedByDoc.set(key, entry);
+  }
+  for (const [from, to] of moved) {
+    if (from && from !== to) entry.set(from, to);
+  }
+}
+
+function applyAdoptedMap(doc: PMNode, tr: Transaction, moved: ReadonlyMap<string, string>): boolean {
+  if (!moved.size) return false;
+  let changed = false;
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'result') {
+      const data = node.attrs.data as { strips?: { src?: string }[] } | undefined;
+      if (!data || !Array.isArray(data.strips)) return;
+      let stripChanged = false;
+      const strips = data.strips.map((s) => {
+        const to = moved.get(String(s?.src ?? ''));
+        if (!to) return s;
+        stripChanged = true;
+        return { ...s, src: to };
+      });
+      if (stripChanged) {
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, data: { ...data, strips } });
+        changed = true;
+      }
+      return;
+    }
+    if (!isFileNode(node)) return;
+    const to = moved.get(String(node.attrs.src ?? ''));
+    if (to) {
+      tr.setNodeMarkup(pos, undefined, { ...node.attrs, src: to });
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+/** Rewrite adopted cross-entry file URLs if Undo/Redo replays the original unresolved paste step. */
+export const AdoptedPasteFix = Extension.create<{ docKey: () => string }>({
+  name: 'adoptedPasteFix',
+  addOptions() {
+    return { docKey: () => '' };
+  },
+  addProseMirrorPlugins() {
+    const getKey = this.options.docKey;
+    return [
+      new Plugin({
+        key: adoptedPluginKey,
+        appendTransaction(transactions, _oldState, newState) {
+          if (!transactions.some((t) => t.docChanged && Boolean((t.getMeta('history$') as { redo?: boolean } | undefined)?.redo))) return null;
+          const map = adoptedByDoc.get(getKey());
+          if (!map?.size) return null;
+          const tr = newState.tr;
+          if (!applyAdoptedMap(newState.doc, tr, map) || !tr.docChanged) return null;
+          return tr.setMeta('addToHistory', false);
+        },
+      }),
+    ];
+  },
+});
+
+/** Rewrite persisted Markdown body references if the editor closed while `adoptPastedFiles` was still copying. */
+export function replaceAdoptedUrlsInMarkdown(body: string, moved: ReadonlyMap<string, string>): string {
+  let next = body;
+  for (const [from, to] of moved) {
+    if (!from || from === to) continue;
+    const mdFrom = isRelativeFileLink(from) ? encodeLinkPath(from) : from.replace(/[ <>]/g, (c) => encodeURIComponent(c)).replace(/[()]/g, '\\$&');
+    const mdTo = encodeLinkPath(to);
+    next = next.split(JSON.stringify(from)).join(JSON.stringify(to)).split(mdFrom).join(mdTo);
+    if (from.startsWith(VAULT_PREFIX)) next = next.split(from).join(to);
+  }
+  return next;
+}
 
 const isFileNode = (n: PMNode) => n.type.name === 'image' || n.type.name === 'attachment';
 
@@ -159,7 +248,12 @@ export function resolvePastedFiles(slice: Slice, ctx: Ctx): PastedFiles {
  * block that shows the original at its copy. A file of this notebook that cannot be copied stays
  * linked as it was. Returns how many files from another notebook could not be copied.
  */
-export async function adoptPastedFiles(view: EditorView, ctx: DocContextValue, copies: PastedFile[]): Promise<number> {
+export async function adoptPastedFiles(
+  view: EditorView,
+  ctx: DocContextValue,
+  copies: PastedFile[],
+  onAfterDestroy?: (moved: ReadonlyMap<string, string>) => Promise<void> | void,
+): Promise<number> {
   const dir = ownFilesDir(ctx);
   const moved = new Map<string, string>();
   let lost = 0;
@@ -168,8 +262,12 @@ export async function adoptPastedFiles(view: EditorView, ctx: DocContextValue, c
     try {
       if (!from || !(await from.exists(c.path))) throw new Error('The file is not there');
       const to = await uniquePath(ctx.vault, dir, basename(c.path));
-      if (from === ctx.vault) await copyFile(ctx.vault, c.path, to);
-      else await ctx.vault.write(to, await from.readBlob(c.path));
+      try {
+        if (from === ctx.vault) await copyFile(ctx.vault, c.path, to);
+        else await ctx.vault.write(to, await from.readBlob(c.path));
+      } finally {
+        releasePath(ctx.vault, to);
+      }
       moved.set(c.shown, relative(ctx.folder, to));
     } catch (err) {
       console.warn('Could not copy a pasted file into this entry', c.path, err);
@@ -180,26 +278,14 @@ export async function adoptPastedFiles(view: EditorView, ctx: DocContextValue, c
       }
     }
   }
-  if (!moved.size || view.isDestroyed) return lost;
+  if (!moved.size) return lost;
+  recordAdopted(ctx, moved);
+  if (view.isDestroyed) {
+    await onAfterDestroy?.(moved);
+    return lost;
+  }
   const tr = view.state.tr;
-  view.state.doc.descendants((node, pos) => {
-    if (node.type.name === 'result') {
-      const data = node.attrs.data as { strips?: { src?: string }[] } | undefined;
-      if (!data || !Array.isArray(data.strips)) return;
-      let changed = false;
-      const strips = data.strips.map((s) => {
-        const to = moved.get(String(s?.src ?? ''));
-        if (!to) return s;
-        changed = true;
-        return { ...s, src: to };
-      });
-      if (changed) tr.setNodeMarkup(pos, undefined, { ...node.attrs, data: { ...data, strips } });
-      return;
-    }
-    if (!isFileNode(node)) return;
-    const to = moved.get(String(node.attrs.src ?? ''));
-    if (to) tr.setNodeMarkup(pos, undefined, { ...node.attrs, src: to });
-  });
+  applyAdoptedMap(view.state.doc, tr, moved);
   if (tr.docChanged) view.dispatch(tr.setMeta('addToHistory', false));
   return lost;
 }

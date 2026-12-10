@@ -2,7 +2,7 @@ import { EditorContent, ReactNodeViewRenderer, useEditor, type Editor } from '@t
 import { Placeholder } from '@tiptap/extensions';
 import { memo, useEffect, useMemo, useRef } from 'react';
 import { schemaExtensions } from './schema';
-import { SlashCommands, SlashMenuHost } from './slash';
+import { SlashCommands } from './slash';
 import { Toolbar } from './Toolbar';
 import { DocContext, type DocContextValue } from './context';
 import { AttachmentView, ImageView, IncludeView, RawView } from './views';
@@ -19,7 +19,7 @@ import { parseDelimited } from '../sheet/tsv';
 import { normalizeSheet } from '../sheet/model';
 import { dirname, extname, isRelativeFileLink, isWebLink, resolveLink, splitFragment, stem } from '../lib/path';
 import { CodeBlockView } from './CodeBlockView';
-import { adoptPastedFiles, markCopiedFiles, resolvePastedFiles } from './clipboardFiles';
+import { AdoptedPasteFix, adoptPastedFiles, markCopiedFiles, replaceAdoptedUrlsInMarkdown, resolvePastedFiles } from './clipboardFiles';
 import { cleanOfficeHtml, pasteAsFiles } from './officePaste';
 import { CalendarWeekView } from '../calendar/CalendarWeekView';
 import { pickFiles } from '../lib/download';
@@ -38,7 +38,7 @@ import { DateHeading } from './dateHeading';
 
 const stopAllButDrag = ({ event }: { event: Event }) => !event.type.startsWith('drag') && event.type !== 'drop';
 
-function buildExtensions(placeholder: string, commands: () => ReturnType<typeof blockCommands>) {
+function buildExtensions(placeholder: string, commands: () => ReturnType<typeof blockCommands>, docKey: () => string) {
   return [
     ...schemaExtensions({
       codeBlock: () => ReactNodeViewRenderer(CodeBlockView),
@@ -59,6 +59,7 @@ function buildExtensions(placeholder: string, commands: () => ReturnType<typeof 
       includeChildren: false,
     }),
     SlashCommands.configure({ commands }),
+    AdoptedPasteFix.configure({ docKey }),
     VariableHighlight,
     ListIndent,
     BlockSelect,
@@ -202,6 +203,7 @@ function DocEditorInner({ path, meta, initialBody, readOnly, placeholder, compac
                 ? 'Your reading notes: key findings, methods worth trying, figures to remember…'
                 : "Write, or type '/' for tables, files, sequences, protocols…"),
         () => blockCommands(handlers, { inTemplate }),
+        () => `${ctxRef.current.vault.id}:${ctxRef.current.path}`,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -232,7 +234,13 @@ function DocEditorInner({ path, meta, initialBody, readOnly, placeholder, compac
         if (copies.length && view.editable)
           setTimeout(
             () =>
-              void adoptPastedFiles(view, ctx, copies).then((lost) => {
+              void adoptPastedFiles(view, ctx, copies, async (moved) => {
+                if (!getState().vault) return;
+                const cur = currentPath(ctx.path);
+                const { body } = await readDoc(cur);
+                const next = replaceAdoptedUrlsInMarkdown(body, moved);
+                if (next !== body) await saveBody(cur, next);
+              }).then((lost) => {
                 if (lost)
                   toast(
                     lost === 1
@@ -359,7 +367,6 @@ function DocEditorInner({ path, meta, initialBody, readOnly, placeholder, compac
       )}
       <EditorContent editor={editor} className="gc-editor" />
       {!readOnly && <div className={`gc-editor-tail ${compact ? 'is-compact' : ''}`} aria-hidden="true" onMouseDown={(e) => writeAtEnd(editor, e)} />}
-      <SlashMenuHost />
     </DocContext.Provider>
   );
 }

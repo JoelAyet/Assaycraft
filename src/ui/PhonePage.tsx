@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, CopyCheck, Laptop, RefreshCw, Smartphone, Unlink } from 'lucide-react';
 import { navigate, useNotebook, toast } from '../notebook/store';
+import { useDocsBesidesSaves } from '../notebook/useDocs';
 import { findSyncCopies, keepOneDuplicate, renumberDuplicate, trashSyncCopies, type SyncCopy } from '../notebook/actions';
 import { basename } from '../lib/path';
 import { formatRelative } from '../lib/dates';
@@ -53,11 +54,14 @@ function CopyLink({ url }: { url: string }) {
  */
 export function SyncCopies() {
   // Looked for again when docs are added, renamed, re-ID'd, or saved.
-  const key = useNotebook((s) =>
-    Object.values(s.docs)
-      .map((d) => `${d.path}:${d.id}:${d.mtime}`)
-      .sort()
-      .join('|'),
+  const docs = useDocsBesidesSaves(true);
+  const key = useMemo(
+    () =>
+      Object.values(docs)
+        .map((d) => `${d.path}:${d.id}:${d.mtime}`)
+        .sort()
+        .join('|'),
+    [docs],
   );
   const [found, setFound] = useState<{ older: SyncCopy[]; differ: SyncCopy[] } | null>(null);
   const [busy, setBusy] = useState(false);

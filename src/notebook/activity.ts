@@ -6,8 +6,7 @@
 import { create } from 'zustand';
 import type { Vault } from '../fs/types';
 import { localDate } from '../lib/dates';
-import { toYmd, type DocMeta } from './model';
-import { EXAMPLE_ENTRY_ID } from './seed';
+import { EXAMPLE_ENTRY_ID, toYmd, type DocMeta } from './model';
 
 export const ACTIVITY_DIR = '.assaycraft';
 export const ACTIVITY_FILE = '.assaycraft/activity.json';
@@ -67,7 +66,13 @@ function save(v: Vault) {
 /** Load the log of a notebook that was just opened (or `null` when it closes). */
 export async function loadActivity(v: Vault | null) {
   current = v;
-  useActivity.setState({ days: v ? await readLog(v).catch(() => ({})) : {} });
+  if (!v) {
+    useActivity.setState({ days: {} });
+    return;
+  }
+  const days = await readLog(v).catch(() => ({}));
+  if (current !== v) return;
+  useActivity.setState({ days });
 }
 
 /** Pick up days logged elsewhere, e.g. on another computer sharing the folder. */

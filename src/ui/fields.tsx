@@ -31,7 +31,7 @@ import {
   FileType2,
 } from 'lucide-react';
 import { TagPill } from './status';
-import { useNotebook } from '../notebook/store';
+import { useDocsBesidesSaves } from '../notebook/useDocs';
 import { Popover, usePopover } from './overlay';
 import { formatTime, minutesOf, parseTypedTime, LOCALE } from '../lib/dates';
 
@@ -86,14 +86,15 @@ export function Prop({ label, children }: { label: string; children: ReactNode }
 
 /** Tags editor with suggestions from tags already used in the notebook. */
 export function TagInput({ tags, onChange, disabled }: { tags: string[]; onChange: (tags: string[]) => void; disabled?: boolean }) {
-  const docs = useNotebook((s) => s.docs);
+  const docs = useDocsBesidesSaves(true);
   const [adding, setAdding] = useState(false);
   const [value, setValue] = useState('');
   const known = useMemo(() => {
+    if (!adding) return [];
     const set = new Set<string>();
     for (const d of Object.values(docs)) for (const t of d.tags) set.add(t);
     return [...set].sort();
-  }, [docs]);
+  }, [adding, docs]);
   const add = (raw: string) => {
     const parts = raw
       .split(',')
@@ -368,12 +369,14 @@ export function TitleInput({
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
-          onCommit?.();
+          if (!disabled) onCommit?.();
           const prose = e.currentTarget.closest('.gc-doc, .gc-peek')?.querySelector<HTMLElement>('.ProseMirror');
           prose?.focus();
         }
       }}
-      onBlur={() => onCommit?.()}
+      onBlur={() => {
+        if (!disabled) onCommit?.();
+      }}
     />
   );
 }

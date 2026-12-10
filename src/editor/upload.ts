@@ -1,5 +1,5 @@
 import type { Editor, JSONContent } from '@tiptap/core';
-import { uniquePath } from '../fs/ops';
+import { releasePath, uniquePath } from '../fs/ops';
 import { basename, extname, join, relative, sanitizeFileName, stem } from '../lib/path';
 import { localDate, localTime } from '../lib/dates';
 import { LAYOUT } from '../notebook/model';
@@ -24,7 +24,11 @@ export async function saveAttachments(files: File[], ctx: DocContextValue): Prom
     let name = sanitizeFileName(file.name || 'file');
     if (/^image\.(png|jpe?g|gif|webp)$/i.test(name)) name = `Pasted image ${localDate()} ${localTime().replace(':', '-')}${extname(name)}`;
     const target = await uniquePath(ctx.vault, dir, name);
-    await ctx.vault.write(target, file);
+    try {
+      await ctx.vault.write(target, file);
+    } finally {
+      releasePath(ctx.vault, target);
+    }
     const src = relative(ctx.folder, target);
     if (file.type.startsWith('image/') || isImageName(target)) nodes.push({ type: 'image', attrs: { src, alt: '' } });
     else nodes.push({ type: 'attachment', attrs: { src, name: basename(target) } });
@@ -36,6 +40,7 @@ export async function insertFiles(editor: Editor, files: File[], ctx: DocContext
   if (!files.length) return;
   try {
     const nodes = await saveAttachments(files, ctx);
+    if (editor.isDestroyed) return;
     if (pos !== undefined) editor.chain().focus().insertContentAt(pos, nodes).run();
     else insertBlocks(editor, nodes);
     const first =

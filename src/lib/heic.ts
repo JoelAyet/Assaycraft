@@ -10,16 +10,25 @@ import { extname } from './path';
 export const isHeicName = (name: string) => ['.heic', '.heif'].includes(extname(name));
 export const isHeicFile = (file: File) => /^image\/hei[cf](-sequence)?$/i.test(file.type) || isHeicName(file.name);
 
+const MAX_CANVAS_AREA = 16_777_216;
+
 /** Draw a blob through the browser's own decoder (Safari reads HEIC); null where it cannot. */
 async function viaBrowser(blob: Blob, quality: number): Promise<Blob | null> {
   try {
     const bmp = await createImageBitmap(blob);
-    const canvas = document.createElement('canvas');
-    canvas.width = bmp.width;
-    canvas.height = bmp.height;
-    canvas.getContext('2d')!.drawImage(bmp, 0, 0);
-    bmp.close();
-    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+    try {
+      const area = bmp.width * bmp.height;
+      const scale = area > MAX_CANVAS_AREA ? Math.sqrt(MAX_CANVAS_AREA / area) : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(bmp.width * scale));
+      canvas.height = Math.max(1, Math.floor(bmp.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+    } finally {
+      bmp.close();
+    }
   } catch {
     return null;
   }
@@ -41,10 +50,17 @@ export async function heicToJpeg(blob: Blob, quality = 0.92): Promise<Blob> {
     throw new Error('HEIC photos can be converted on the website (assaycraftlab.com), not in the single-file version');
   const { heicTo } = await import('heic-to/csp');
   // A photo the decoder chokes on should not leave the page waiting forever.
-  return Promise.race([
-    heicTo({ blob, type: 'image/jpeg', quality }),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('reading it took too long')), 60_000)),
-  ]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      heicTo({ blob, type: 'image/jpeg', quality }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('reading it took too long')), 60_000);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** A photo to attach: HEIC becomes "<name>.jpg"; anything else, or a HEIC that cannot be read, stays as it is. */

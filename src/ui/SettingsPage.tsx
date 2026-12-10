@@ -164,8 +164,9 @@ export function SettingsPage() {
   const accent = useNotebook((s) => s.accent);
   const pageFont = useNotebook((s) => s.pageFont);
   const weekStart = useNotebook((s) => s.weekStart);
+  const [base, setBase] = useState(config);
   const [draft, setDraft] = useState(config);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(config);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(base);
   const set = (patch: Partial<typeof draft>) => setDraft((d) => ({ ...d, ...patch }));
   const statuses = draft.entryStatuses;
   const setStatuses = (entryStatuses: StatusOption[]) => set({ entryStatuses });
@@ -180,9 +181,15 @@ export function SettingsPage() {
       return { ...st, id };
     });
     const next = { ...draft, entryStatuses };
-    setDraft(next);
-    await saveConfig(next);
-    if (draft.name !== config.name) await renameKnownNotebook(vault.id, draft.name);
+    const patch: Partial<typeof next> = {};
+    for (const k of Object.keys(next) as (keyof typeof next)[]) {
+      if (JSON.stringify(next[k]) !== JSON.stringify(base[k])) (patch as Record<string, unknown>)[k] = next[k];
+    }
+    if (Object.keys(patch).length > 0) await saveConfig(patch);
+    const fresh = useNotebook.getState().config;
+    setBase(fresh);
+    setDraft(fresh);
+    if (next.name !== base.name) await renameKnownNotebook(vault.id, next.name);
     toast('Settings saved', 'success');
     navigate({ name: 'home' });
   };
@@ -487,7 +494,13 @@ export function SettingsPage() {
         <div className="gc-savebar" role="region" aria-label="Unsaved changes">
           <span>You have unsaved changes.</span>
           <span className="spacer" />
-          <button className="btn btn-sm" onClick={() => setDraft(config)}>
+          <button
+            className="btn btn-sm"
+            onClick={() => {
+              setBase(config);
+              setDraft(config);
+            }}
+          >
             Discard
           </button>
           <button className="btn btn-primary btn-sm" onClick={() => void save()}>

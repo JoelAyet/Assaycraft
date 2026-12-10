@@ -80,25 +80,26 @@ function sector(a1: number, a2: number, rIn: number, rOut: number, strand: numbe
 
 function CircularMap({ record, highlight, onHover, onSelect }: Props) {
   const { length, features } = record;
+  const safeLen = Math.max(1, length);
   const R = 128;
   const W = 14;
   const GAP = 4;
-  const lanes = useMemo(() => assignLanes(features, length, true), [features, length]);
+  const lanes = useMemo(() => assignLanes(features, safeLen, true), [features, safeLen]);
   const maxLane = Math.max(0, ...lanes);
-  const laneR = (l: number) => R - l * (W + GAP);
-  const ang = (bp: number) => (bp / length) * TAU - Math.PI / 2;
-  const step = niceStep(length);
+  const laneR = (l: number) => Math.max(28, R - l * (W + GAP));
+  const ang = (bp: number) => (bp / safeLen) * TAU - Math.PI / 2;
+  const step = niceStep(safeLen);
 
   const labels = useMemo(() => {
     const raw = features.map((f, i) => {
       const s = f.start;
-      const len = spanLength(f.start, f.end, length);
+      const len = spanLength(f.start, f.end, safeLen);
       const a = ang(s + len / 2);
       return { i, a, name: f.name, len };
     });
     // Skip labels for features smaller than a sliver when there are many features
     const shown = raw
-      .filter((l) => raw.length < 25 || l.len / length > 0.004)
+      .filter((l) => raw.length < 25 || l.len / safeLen > 0.004)
       .sort((x, y) => y.len - x.len)
       .slice(0, 28);
     const placed: { i: number; a: number; name: string; x: number; y: number; ax: number; ay: number; right: boolean }[] = [];
@@ -123,10 +124,10 @@ function CircularMap({ record, highlight, onHover, onSelect }: Props) {
     }
     return placed;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [features, length]);
+  }, [features, safeLen]);
 
   const ticks: number[] = [];
-  for (let t = 0; t < length; t += step) ticks.push(t);
+  if (length > 0) for (let t = 0; t < safeLen; t += step) ticks.push(t);
 
   return (
     <svg viewBox="-40 -6 480 412" className="gc-map" role="img" aria-label={`Map of ${record.name}`}>
@@ -136,7 +137,7 @@ function CircularMap({ record, highlight, onHover, onSelect }: Props) {
         const a = ang(t);
         const [x1, y1] = polar(R + W / 2 + 5, a);
         const [x2, y2] = polar(R + W / 2 + 10, a);
-        const [tx, ty] = polar(R - (maxLane + 1) * (W + GAP) - 6, a);
+        const [tx, ty] = polar(Math.max(16, R - (maxLane + 1) * (W + GAP) - 6), a);
         return (
           <g key={t}>
             <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--map-backbone)" strokeWidth={1} />
@@ -157,7 +158,14 @@ function CircularMap({ record, highlight, onHover, onSelect }: Props) {
           let a2 = ang(sg.end);
           if (sg.end <= sg.start) a2 += TAU;
           if (a2 - a1 < 0.004) a2 = a1 + 0.004;
-          const isLast = f.strand === -1 ? k === 0 : k === segs.length - 1;
+          const isLast =
+            f.strand === -1
+              ? segs.some((x) => x.start === f.start)
+                ? sg.start === f.start
+                : k === 0
+              : segs.some((x) => x.end === f.end)
+                ? sg.end === f.end
+                : k === segs.length - 1;
           return sector(a1, a2, r - W / 2, r + W / 2, f.strand, isLast);
         });
         return (
@@ -198,16 +206,17 @@ function CircularMap({ record, highlight, onHover, onSelect }: Props) {
 
 function LinearMap({ record, highlight, onHover, onSelect }: Props) {
   const { length, features } = record;
-  const lanes = useMemo(() => assignLanes(features, length, false), [features, length]);
+  const safeLen = Math.max(1, length);
+  const lanes = useMemo(() => assignLanes(features, safeLen, false), [features, safeLen]);
   const maxLane = Math.max(0, ...lanes);
   const Wd = 760;
   const x0 = 16;
   const x1 = Wd - 16;
-  const scale = (bp: number) => x0 + (bp / Math.max(1, length)) * (x1 - x0);
+  const scale = (bp: number) => x0 + (bp / safeLen) * (x1 - x0);
   const laneH = 26;
   const top = 34;
   const height = top + 18 + (maxLane + 1) * laneH + 10;
-  const step = niceStep(length, 10);
+  const step = niceStep(safeLen, 10);
   const ticks: number[] = [];
   for (let t = 0; t <= length; t += step) ticks.push(t);
   return (

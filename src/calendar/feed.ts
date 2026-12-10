@@ -6,6 +6,7 @@
  */
 import { create } from 'zustand';
 import { getState, useNotebook } from '../notebook/store';
+import { isExample, type DocMeta } from '../notebook/model';
 import { projectOf } from '../notebook/actions';
 import { getKnownNotebook, updateKnownNotebook } from '../fs/registry';
 import { newSecret } from '../sync/crypto';
@@ -27,6 +28,33 @@ let current: { notebook: string; id: string; key: string } | null = null;
 let lastSent = '';
 let timer: ReturnType<typeof setTimeout> | undefined;
 let unsubscribe: (() => void) | null = null;
+
+function calDocChanged(a: DocMeta | undefined, b: DocMeta | undefined): boolean {
+  if (a === b) return false;
+  if (!a || !b) return true;
+  return (
+    a.kind !== b.kind ||
+    a.id !== b.id ||
+    a.title !== b.title ||
+    a.status !== b.status ||
+    a.date !== b.date ||
+    a.end !== b.end ||
+    a.time !== b.time ||
+    a.endTime !== b.endTime ||
+    a.start !== b.start ||
+    a.due !== b.due ||
+    a.created !== b.created ||
+    isExample(a) !== isExample(b) ||
+    JSON.stringify(a.reminders) !== JSON.stringify(b.reminders) ||
+    JSON.stringify(a.columns) !== JSON.stringify(b.columns)
+  );
+}
+
+function planChanged(prev: Record<string, DocMeta>, next: Record<string, DocMeta>): boolean {
+  for (const p of Object.keys(next)) if (calDocChanged(prev[p], next[p])) return true;
+  for (const p of Object.keys(prev)) if (!(p in next)) return true;
+  return false;
+}
 
 function build(id: string) {
   const s = getState();
@@ -72,7 +100,8 @@ function watch(notebook: string, id: string, key: string) {
   unsubscribe?.();
   // The plan is in the pages' dates, titles and statuses, and in the notebook's settings.
   unsubscribe = useNotebook.subscribe((s, prev) => {
-    if (s.docs !== prev.docs || s.config !== prev.config) schedule();
+    const cfgChanged = s.config.name !== prev.config.name || s.config.entryStatuses !== prev.config.entryStatuses;
+    if (cfgChanged || (s.docs !== prev.docs && planChanged(prev.docs, s.docs))) schedule();
   });
   addEventListener('online', onOnline);
 }

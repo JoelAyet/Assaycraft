@@ -10,9 +10,7 @@ import { TagPill } from './status';
 import { formatRelative } from '../lib/dates';
 import { NewButton, PageHead, PhoneBar, ViewBar, ViewTabs } from './PageHeader';
 
-function TemplateCard({ t, usedBy }: { t: DocMeta; usedBy: DocMeta[] }) {
-  const docs = useNotebook((s) => s.docs);
-  const uses = (t.includes ?? []).map((id) => Object.values(docs).find((d) => d.id === id)?.title).filter(Boolean) as string[];
+function TemplateCard({ t, uses, usedBy }: { t: DocMeta; uses: string[]; usedBy: DocMeta[] }) {
   const menu: MenuItemSpec[] = [
     { label: 'Edit', icon: <Pencil />, onSelect: () => navigate({ name: 'doc', path: t.path }) },
     ...(t.kind === 'template'
@@ -95,9 +93,23 @@ const remember = (key: string, value: string) => {
 export function TemplatesPage() {
   const docs = useNotebook((s) => s.docs);
   const all = useMemo(() => Object.values(docs), [docs]);
-  const templates = all.filter((d) => d.kind === 'template').sort((a, b) => a.title.localeCompare(b.title));
-  const subs = all.filter((d) => d.kind === 'subtemplate').sort((a, b) => a.title.localeCompare(b.title));
-  const usedBy = (t: DocMeta) => all.filter((d) => (d.kind === 'template' || d.kind === 'subtemplate') && t.id && d.includes?.includes(t.id));
+  const templates = useMemo(() => all.filter((d) => d.kind === 'template').sort((a, b) => a.title.localeCompare(b.title)), [all]);
+  const subs = useMemo(() => all.filter((d) => d.kind === 'subtemplate').sort((a, b) => a.title.localeCompare(b.title)), [all]);
+  const { titleById, usedByMap } = useMemo(() => {
+    const titleById = new Map<string, string>();
+    const usedByMap = new Map<string, DocMeta[]>();
+    for (const d of all) {
+      if (d.id) titleById.set(d.id, d.title);
+      if (d.kind === 'template' || d.kind === 'subtemplate') {
+        for (const inc of d.includes ?? []) {
+          const list = usedByMap.get(inc);
+          if (list) list.push(d);
+          else usedByMap.set(inc, [d]);
+        }
+      }
+    }
+    return { titleById, usedByMap };
+  }, [all]);
   const [tab, setTab] = useState<Kind>(() => (remembered(TAB_KEY, 'template') === 'subtemplate' ? 'subtemplate' : 'template'));
   // The guide shows until it is closed once.
   const [help, setHelp] = useState(() => remembered(HELP_KEY, 'open') === 'open');
@@ -138,7 +150,12 @@ export function TemplatesPage() {
         {shown.length ? (
           <div className="gc-tpl-grid">
             {shown.map((t) => (
-              <TemplateCard key={t.path} t={t} usedBy={tab === 'subtemplate' ? usedBy(t) : []} />
+              <TemplateCard
+                key={t.path}
+                t={t}
+                uses={(t.includes ?? []).map((id) => titleById.get(id)).filter((x): x is string => Boolean(x))}
+                usedBy={tab === 'subtemplate' && t.id ? (usedByMap.get(t.id) ?? []) : []}
+              />
             ))}
           </div>
         ) : (

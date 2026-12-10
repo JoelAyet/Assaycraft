@@ -1,4 +1,17 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { create } from 'zustand';
 import {
   BellRing,
@@ -19,7 +32,7 @@ import {
   Plus,
   Workflow,
 } from 'lucide-react';
-import { getState, navigate, setState, toast, useNotebook, weekStartDay } from '../notebook/store';
+import { getState, navigate, openPeek, toast, useNotebook, weekStartDay } from '../notebook/store';
 import { boardCards, docSpan, isPlannedEntry, isTask, LAYOUT, toYmd, type ColorName, type DocMeta } from '../notebook/model';
 import { createCard, patchMeta, projectOf, saveConfig, setTaskDone, updateFlowStepDate, updateReminder } from '../notebook/actions';
 import type { Reminder } from '../reminders/model';
@@ -235,24 +248,35 @@ function useOtherCalendars(from: string, to: string): CalItem[] {
   return events;
 }
 
-/** An event of another calendar, open: what, when and where. */
-const usePeekEvent = create<{ item: CalItem; anchor: DOMRect } | null>(() => null);
-/** A planned entry clicked on the calendar grid: quick Start or Open popover. */
-const usePeekPlan = create<{ item: CalItem; anchor: DOMRect } | null>(() => null);
+const CalHostContext = createContext('');
+const canEditDoc = (doc?: DocMeta) => !!doc && !doc.locked;
 
-function open(item: CalItem, anchor?: HTMLElement) {
+/** An event of another calendar, open: what, when and where. */
+const usePeekEvent = create<{ hostId: string; item: CalItem; anchor: DOMRect } | null>(() => null);
+/** A planned entry clicked on the calendar grid: quick Start or Open popover. */
+const usePeekPlan = create<{ hostId: string; item: CalItem; anchor: DOMRect } | null>(() => null);
+
+function open(item: CalItem, anchor?: HTMLElement, hostId = anchor?.closest<HTMLElement>('[data-cal-host]')?.dataset.calHost ?? '') {
   if (item.kind === 'reminder' || item.kind === 'step') navigate({ name: 'doc', path: item.doc!.path });
-  else if (item.kind === 'event') usePeekEvent.setState({ item, anchor: (anchor ?? document.body).getBoundingClientRect() }, true);
-  else if (item.kind === 'card') setState({ peek: item.doc!.path });
-  else if (item.planned && item.doc) usePeekPlan.setState({ item, anchor: (anchor ?? document.body).getBoundingClientRect() }, true);
+  else if (item.kind === 'event') usePeekEvent.setState({ hostId, item, anchor: (anchor ?? document.body).getBoundingClientRect() }, true);
+  else if (item.kind === 'card') openPeek(item.doc!.path);
+  else if (item.planned && item.doc) usePeekPlan.setState({ hostId, item, anchor: (anchor ?? document.body).getBoundingClientRect() }, true);
   else navigate({ name: 'doc', path: item.doc!.path });
 }
 
 function PlanPeek() {
+  const hostId = useContext(CalHostContext);
   const peek = usePeekPlan();
-  if (!peek || !peek.item.doc) return null;
+  useEffect(
+    () => () => {
+      if (usePeekPlan.getState()?.hostId === hostId) usePeekPlan.setState(null, true);
+    },
+    [hostId],
+  );
+  if (!peek || peek.hostId !== hostId || !peek.item.doc) return null;
   const { item, anchor } = peek;
   const doc = item.doc!;
+  const editable = canEditDoc(doc);
   const day = (d: string) => parseYmd(d).toLocaleDateString(LOCALE, { weekday: 'long', month: 'long', day: 'numeric' });
   const when = item.start === item.end ? day(item.start) : `${day(item.start)} – ${day(item.end)}`;
   const close = () => usePeekPlan.setState(null, true);
@@ -277,16 +301,18 @@ function PlanPeek() {
           <p className="muted gc-event-peek-cal">{[item.where, doc.template && `Template: ${doc.template}`].filter(Boolean).join(' · ')}</p>
         )}
         <div className="gc-plan-peek-actions">
-          <button
-            className={`btn btn-sm ${item.ready ? 'btn-primary' : ''}`}
-            onClick={() => {
-              close();
-              void startPlannedExperiment(doc.path, { open: true });
-            }}
-          >
-            <Play /> Start
-          </button>
-          {!!doc.extra?.deferredTemplate && (
+          {editable && (
+            <button
+              className={`btn btn-sm ${item.ready ? 'btn-primary' : ''}`}
+              onClick={() => {
+                close();
+                void startPlannedExperiment(doc.path, { open: true });
+              }}
+            >
+              <Play /> Start
+            </button>
+          )}
+          {editable && !!doc.extra?.deferredTemplate && (
             <button
               className="btn btn-sm"
               onClick={() => {
@@ -313,8 +339,15 @@ function PlanPeek() {
 }
 
 function EventPeek() {
+  const hostId = useContext(CalHostContext);
   const peek = usePeekEvent();
-  if (!peek) return null;
+  useEffect(
+    () => () => {
+      if (usePeekEvent.getState()?.hostId === hostId) usePeekEvent.setState(null, true);
+    },
+    [hostId],
+  );
+  if (!peek || peek.hostId !== hostId) return null;
   const { item, anchor } = peek;
   const e = item.event!;
   const day = (d: string) => parseYmd(d).toLocaleDateString(LOCALE, { weekday: 'long', month: 'long', day: 'numeric' });
@@ -348,21 +381,26 @@ function EventPeek() {
 
 function reschedule(item: CalItem, delta: number) {
   const doc = item.doc;
-  if (!delta || !doc) return;
+  if (!delta || !canEditDoc(doc)) return;
+  const targetDoc = doc!;
   if (item.kind === 'step') {
-    void updateFlowStepDate(doc.path, item.step!, addDays(item.start, delta)).catch((err: Error) =>
+    void updateFlowStepDate(targetDoc.path, item.step!, addDays(item.start, delta)).catch((err: Error) =>
       toast(`Could not move the step: ${err.message}`, 'error'),
     );
   } else if (item.kind === 'reminder') {
-    void updateReminder(doc.path, item.reminder!.index, { date: addDays(item.start, delta) }).catch((err: Error) =>
+    void updateReminder(targetDoc.path, item.reminder!.index, { date: addDays(item.start, delta) }).catch((err: Error) =>
       toast(`Could not move the reminder: ${err.message}`, 'error'),
     );
-  } else if (doc.kind === 'entry') {
-    const start = doc.date ?? (doc.created ? toYmd(doc.created) : undefined);
+  } else if (targetDoc.kind === 'entry') {
+    const start = targetDoc.date ?? (targetDoc.created ? toYmd(targetDoc.created) : undefined);
     if (!start) return;
-    patchMeta(doc.path, { date: addDays(start, delta), end: doc.end ? addDays(doc.end, delta) : undefined }, 200);
+    patchMeta(targetDoc.path, { date: addDays(start, delta), end: targetDoc.end ? addDays(targetDoc.end, delta) : undefined }, 200);
   } else {
-    patchMeta(doc.path, { start: doc.start ? addDays(doc.start, delta) : undefined, due: doc.due ? addDays(doc.due, delta) : undefined }, 200);
+    patchMeta(
+      targetDoc.path,
+      { start: targetDoc.start ? addDays(targetDoc.start, delta) : undefined, due: targetDoc.due ? addDays(targetDoc.due, delta) : undefined },
+      200,
+    );
   }
 }
 
@@ -371,9 +409,11 @@ const checkable = (item: CalItem) => (item.kind === 'card' && !!item.doc) || (it
 
 /** Tick a task done (to its board's last column) or a reminder (in its page's checklist), or not. */
 function tick(item: CalItem, done: boolean) {
-  if (item.kind === 'card' && item.doc) return setTaskDone(item.doc.path, done);
-  if (!item.doc || !item.reminder) return;
-  void updateReminder(item.doc.path, item.reminder.index, { done }).catch((err: Error) =>
+  if (!canEditDoc(item.doc)) return;
+  const doc = item.doc!;
+  if (item.kind === 'card') return setTaskDone(doc.path, done);
+  if (!item.reminder) return;
+  void updateReminder(doc.path, item.reminder.index, { done }).catch((err: Error) =>
     toast(`Could not check the reminder off: ${err.message}`, 'error'),
   );
 }
@@ -385,6 +425,7 @@ function tick(item: CalItem, done: boolean) {
  */
 let dragging: { key: string; grabDays: number; grabMinutes: number } | null = null;
 function startDrag(e: DragEvent, item: CalItem, grabDays = 0, grabMinutes = 0) {
+  if (!canEditDoc(item.doc)) return;
   dragging = { key: item.key, grabDays, grabMinutes };
   e.dataTransfer.setData(CAL_MIME, JSON.stringify({ key: item.key, offset: grabDays }));
   e.dataTransfer.effectAllowed = 'move';
@@ -416,8 +457,8 @@ const hhmm = (min: number) => {
  * their length; planned steps have a day only.
  */
 function retime(item: CalItem, day: string, time: string | null) {
-  const doc = item.doc;
-  if (!doc) return;
+  if (!canEditDoc(item.doc)) return;
+  const doc = item.doc!;
   const delta = diffDays(item.start, day);
   if (item.kind === 'reminder') {
     void updateReminder(doc.path, item.reminder!.index, { date: day, time }).catch((err: Error) =>
@@ -460,7 +501,7 @@ function dropOnDay(e: DragEvent, day: string, items: CalItem[], allDay = false) 
   e.preventDefault();
   const hit = droppedItem(e, items);
   dragging = null;
-  if (!hit) return;
+  if (!hit || !canEditDoc(hit.item.doc)) return;
   const target = addDays(day, -hit.grabDays);
   if (allDay && hit.item.time) retime(hit.item, target, null);
   else reschedule(hit.item, diffDays(hit.item.start, target));
@@ -585,11 +626,16 @@ function CalBar({
   /** In the week view, with room for the time in full. */
   week?: boolean;
 }) {
+  const hostId = useContext(CalHostContext);
   const { item, lane, sc, ec } = p;
+  const editable = canEditDoc(item.doc);
   const className = `gc-cal-item tone-${item.color} ${item.done ? 'is-done' : ''} ${item.planned ? 'is-planned' : ''} ${item.ready ? 'is-ready' : ''} ${item.start < ws ? 'cont-left' : ''} ${item.end > we ? 'cont-right' : ''} is-${item.kind === 'card' ? 'task' : item.kind}`;
   const style = { gridColumn: `${sc + 1} / ${ec + 2}`, gridRow: lane + 1 };
   const onDragStart = (e: DragEvent) => {
-    if (!item.doc) return;
+    if (!editable) {
+      e.preventDefault();
+      return;
+    }
     const el = row();
     let grab = 0;
     if (el) {
@@ -606,7 +652,7 @@ function CalBar({
         className={`${className} has-check`}
         style={style}
         aria-hidden={phone || undefined}
-        draggable
+        draggable={editable}
         title={itemTitle(item)}
         onDragStart={onDragStart}
       >
@@ -615,6 +661,7 @@ function CalBar({
             type="checkbox"
             className="gc-cal-check"
             checked={item.done}
+            disabled={!editable}
             tabIndex={phone ? -1 : undefined}
             aria-label={`Done: ${item.title}`}
             onClick={(e) => e.stopPropagation()}
@@ -626,7 +673,7 @@ function CalBar({
           tabIndex={phone ? -1 : undefined}
           onClick={(e) => {
             e.stopPropagation();
-            open(item, e.currentTarget);
+            open(item, e.currentTarget, hostId);
           }}
         >
           <ItemLabel item={item} time={item.start >= ws && (week ? 'full' : 'short')} icon={item.kind !== 'card'} />
@@ -640,12 +687,12 @@ function CalBar({
       // Phones show these as bars and list the tapped day's events below.
       tabIndex={phone ? -1 : undefined}
       aria-hidden={phone || undefined}
-      draggable={!!item.doc}
+      draggable={editable}
       title={itemTitle(item)}
       onDragStart={onDragStart}
       onClick={(e) => {
         e.stopPropagation();
-        open(item, e.currentTarget);
+        open(item, e.currentTarget, hostId);
       }}
     >
       {/* The time on the day it starts. */}
@@ -711,6 +758,7 @@ function DayCell({
 const isWeekend = (day: string) => [0, 6].includes(parseYmd(day).getDay());
 
 function MonthView({ month, items, weekStart }: { month: Date; items: CalItem[]; weekStart: number }) {
+  const hostId = useContext(CalHostContext);
   const today = localDate();
   const phone = useMediaQuery(PHONE);
   // Phones: the day whose events are listed under the grid (today, or the 1st of another month).
@@ -813,7 +861,7 @@ function MonthView({ month, items, weekStart }: { month: Date; items: CalItem[];
                   className={`menu-item gc-cal-menu-item ${i.done ? 'is-done' : ''}`}
                   onClick={(e) => {
                     setMore(null);
-                    open(i, e.currentTarget);
+                    open(i, e.currentTarget, hostId);
                   }}
                 >
                   <span className={`gc-status-dot tone-${i.color}`} />
@@ -1084,6 +1132,7 @@ const LAST_END = 23 * 60 + 45;
  * bottom edge changes how long it lasts, in steps of a quarter of an hour.
  */
 function TimedEvent({ t }: { t: Timed }) {
+  const hostId = useContext(CalHostContext);
   const { item } = t;
   const from = minutesOf(item.time!);
   // Its length while the bottom edge is being dragged.
@@ -1096,11 +1145,13 @@ function TimedEvent({ t }: { t: Timed }) {
     left: `calc(${(t.col / t.cols) * 100}% + 2px)`,
     width: `calc(${100 / t.cols}% - 4px)`,
   };
-  const movable = !!item.doc;
+  const editable = canEditDoc(item.doc);
+  const movable = editable;
   const resizable = movable && (item.kind === 'entry' || item.kind === 'card');
   const short = height < 40;
   const clampLength = (m: number) => Math.max(SNAP, Math.min(LAST_END - from, m));
   const setEnd = (m: number) => {
+    if (!editable) return;
     if (m !== minutesLong(item)) patchMeta(item.doc!.path, { endTime: hhmm(from + m) }, 200);
   };
   return (
@@ -1110,7 +1161,7 @@ function TimedEvent({ t }: { t: Timed }) {
       draggable={movable}
       title={itemTitle(item)}
       onDragStart={(e) => {
-        if (resizing) {
+        if (!movable || resizing) {
           e.preventDefault();
           return;
         }
@@ -1124,6 +1175,7 @@ function TimedEvent({ t }: { t: Timed }) {
           type="checkbox"
           className="gc-cal-check"
           checked={item.done}
+          disabled={!editable}
           aria-label={`Done: ${item.title}`}
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => tick(item, e.target.checked)}
@@ -1133,7 +1185,7 @@ function TimedEvent({ t }: { t: Timed }) {
         className="gc-tevent-open"
         onClick={(e) => {
           e.stopPropagation();
-          open(item, e.currentTarget);
+          open(item, e.currentTarget, hostId);
         }}
       >
         <span className="gc-tevent-time">{formatTimeRange(item.time, length === null ? item.endTime : hhmm(from + length))}</span>
@@ -1191,6 +1243,8 @@ function TimedEvent({ t }: { t: Timed }) {
 }
 
 function AgendaRow({ item, day }: { item: CalItem; day?: string }) {
+  const hostId = useContext(CalHostContext);
+  const editable = canEditDoc(item.doc);
   // Times on the day it starts (and the end time on its last day).
   const time = !day || day === item.start ? formatTimeRange(item.time, item.end === item.start ? item.endTime : undefined) : '';
   const inner = (
@@ -1214,13 +1268,14 @@ function AgendaRow({ item, day }: { item: CalItem; day?: string }) {
             type="checkbox"
             className="gc-cal-check"
             checked={item.done}
+            disabled={!editable}
             aria-label={`Done: ${item.title}`}
             onChange={(e) => tick(item, e.target.checked)}
           />
         ) : (
           <span className={`gc-status-dot tone-${item.color}`} />
         )}
-        <button className="gc-agenda-open" onClick={(e) => open(item, e.currentTarget)}>
+        <button className="gc-agenda-open" onClick={(e) => open(item, e.currentTarget, hostId)}>
           {inner}
         </button>
       </div>
@@ -1234,18 +1289,20 @@ function AgendaRow({ item, day }: { item: CalItem; day?: string }) {
         >
           {inner}
         </button>
-        <button
-          className={`btn btn-sm ${item.ready ? 'btn-primary' : ''} gc-agenda-start`}
-          title="Assign an experiment ID and start now"
-          onClick={() => void startPlannedExperiment(item.doc!.path, { open: true })}
-        >
-          <Play /> Start
-        </button>
+        {editable && (
+          <button
+            className={`btn btn-sm ${item.ready ? 'btn-primary' : ''} gc-agenda-start`}
+            title="Assign an experiment ID and start now"
+            onClick={() => void startPlannedExperiment(item.doc!.path, { open: true })}
+          >
+            <Play /> Start
+          </button>
+        )}
       </div>
     );
   }
   return (
-    <button className={`gc-agenda-item is-${item.kind} ${item.done ? 'is-done' : ''}`} onClick={(e) => open(item, e.currentTarget)}>
+    <button className={`gc-agenda-item is-${item.kind} ${item.done ? 'is-done' : ''}`} onClick={(e) => open(item, e.currentTarget, hostId)}>
       {inner}
     </button>
   );
@@ -1552,6 +1609,7 @@ export function CalendarPage() {
       /* ignore */
     }
   };
+  const hostId = useId();
   const docs = useNotebook((s) => s.docs);
   const taskBoards = useMemo(() => Object.values(docs).filter((d) => d.kind === 'board' && boardCards(d) === 'tasks'), [docs]);
   // A sideways swipe over the month or the week goes to the next or previous one.
@@ -1559,94 +1617,96 @@ export function CalendarPage() {
   useSwipe(bodyRef, view !== 'agenda', shift);
 
   return (
-    <div className="gc-page gc-calendar-page">
-      <PhoneBar />
-      <div className="gc-page-inner is-wide gc-cal-head">
-        <PageHead title="Calendar" />
-        <ViewBar
-          tools={
-            <>
-              <ShowFilter entries={showEntries} tasks={showTasks} setEntries={setShowEntries} setTasks={setShowTasks} />
-              <button
-                className="btn btn-sm gc-cal-colorby"
-                aria-pressed={colorBy === 'project'}
-                aria-label="Color by project"
-                title={colorBy === 'project' ? 'Colored by project: click to color by status again' : 'Color by project instead of by status'}
-                onClick={toggleColor}
-              >
-                <Palette /> <span className="gc-cal-btn-label">By project</span>
-              </button>
-              <button
-                className="btn btn-sm gc-cal-calendars"
-                aria-label="Calendars"
-                title="Calendars: show other calendars here, or this one in your calendar app"
-                onClick={() => openCalendarsDialog()}
-              >
-                <CalendarSync /> <span className="gc-cal-btn-label">Calendars</span>
-              </button>
-              <NewButton
-                what="entry"
-                onClick={() => openNewEntryDialog({})}
-                more={[
-                  {
-                    label: 'Plan experiment…',
-                    icon: <CalendarPlus />,
-                    onSelect: () => openPlanDialog({ date: today }),
-                  },
-                  ...taskBoards.map((b) => ({
-                    label: `New task in ${b.title}`,
-                    icon: <ListTodo />,
-                    onSelect: () => void createCard(dirname(b.path), { due: today, open: true }),
-                  })),
-                ]}
-              />
-            </>
-          }
-        >
-          <ViewTabs label="View" value={view} onChange={setV} tabs={VIEWS} />
-        </ViewBar>
-        {view !== 'agenda' && (
-          <div className="gc-cal-subhead">
-            <h2 className="gc-cal-month-title" aria-live="polite">
-              {title}
-            </h2>
-            <span className="gc-cal-nav">
-              <button className="btn btn-sm" disabled={atToday} onClick={() => setCursor(localDate())}>
-                Today
-              </button>
-              <button
-                className="icon-btn"
-                title={`Previous ${unit} (or swipe right with two fingers)`}
-                aria-label={`Previous ${unit}`}
-                onClick={() => shift(-1)}
-              >
-                <ChevronLeft />
-              </button>
-              <button
-                className="icon-btn"
-                title={`Next ${unit} (or swipe left with two fingers)`}
-                aria-label={`Next ${unit}`}
-                onClick={() => shift(1)}
-              >
-                <ChevronRight />
-              </button>
-            </span>
-          </div>
-        )}
-        {colorBy === 'project' && <ProjectLegend items={notebookItems} />}
+    <CalHostContext.Provider value={hostId}>
+      <div className="gc-page gc-calendar-page" data-cal-host={hostId}>
+        <PhoneBar />
+        <div className="gc-page-inner is-wide gc-cal-head">
+          <PageHead title="Calendar" />
+          <ViewBar
+            tools={
+              <>
+                <ShowFilter entries={showEntries} tasks={showTasks} setEntries={setShowEntries} setTasks={setShowTasks} />
+                <button
+                  className="btn btn-sm gc-cal-colorby"
+                  aria-pressed={colorBy === 'project'}
+                  aria-label="Color by project"
+                  title={colorBy === 'project' ? 'Colored by project: click to color by status again' : 'Color by project instead of by status'}
+                  onClick={toggleColor}
+                >
+                  <Palette /> <span className="gc-cal-btn-label">By project</span>
+                </button>
+                <button
+                  className="btn btn-sm gc-cal-calendars"
+                  aria-label="Calendars"
+                  title="Calendars: show other calendars here, or this one in your calendar app"
+                  onClick={() => openCalendarsDialog()}
+                >
+                  <CalendarSync /> <span className="gc-cal-btn-label">Calendars</span>
+                </button>
+                <NewButton
+                  what="entry"
+                  onClick={() => openNewEntryDialog({})}
+                  more={[
+                    {
+                      label: 'Plan experiment…',
+                      icon: <CalendarPlus />,
+                      onSelect: () => openPlanDialog({ date: today }),
+                    },
+                    ...taskBoards.map((b) => ({
+                      label: `New task in ${b.title}`,
+                      icon: <ListTodo />,
+                      onSelect: () => void createCard(dirname(b.path), { due: today, open: true }),
+                    })),
+                  ]}
+                />
+              </>
+            }
+          >
+            <ViewTabs label="View" value={view} onChange={setV} tabs={VIEWS} />
+          </ViewBar>
+          {view !== 'agenda' && (
+            <div className="gc-cal-subhead">
+              <h2 className="gc-cal-month-title" aria-live="polite">
+                {title}
+              </h2>
+              <span className="gc-cal-nav">
+                <button className="btn btn-sm" disabled={atToday} onClick={() => setCursor(localDate())}>
+                  Today
+                </button>
+                <button
+                  className="icon-btn"
+                  title={`Previous ${unit} (or swipe right with two fingers)`}
+                  aria-label={`Previous ${unit}`}
+                  onClick={() => shift(-1)}
+                >
+                  <ChevronLeft />
+                </button>
+                <button
+                  className="icon-btn"
+                  title={`Next ${unit} (or swipe left with two fingers)`}
+                  aria-label={`Next ${unit}`}
+                  onClick={() => shift(1)}
+                >
+                  <ChevronRight />
+                </button>
+              </span>
+            </div>
+          )}
+          {colorBy === 'project' && <ProjectLegend items={notebookItems} />}
+        </div>
+        <EventPeek />
+        <PlanPeek />
+        <div className="gc-calendar-body" ref={bodyRef}>
+          {view === 'month' ? (
+            <MonthView key={`${ymd(month)}-${weekStart}`} month={month} items={items} weekStart={weekStart} />
+          ) : view === 'week' ? (
+            <WeekView key={ws} start={ws} items={items} />
+          ) : (
+            <AgendaView items={items} />
+          )}
+        </div>
       </div>
-      <EventPeek />
-      <PlanPeek />
-      <div className="gc-calendar-body" ref={bodyRef}>
-        {view === 'month' ? (
-          <MonthView key={`${ymd(month)}-${weekStart}`} month={month} items={items} weekStart={weekStart} />
-        ) : view === 'week' ? (
-          <WeekView key={ws} start={ws} items={items} />
-        ) : (
-          <AgendaView items={items} />
-        )}
-      </div>
-    </div>
+    </CalHostContext.Provider>
   );
 }
 
@@ -1655,6 +1715,7 @@ export function CalendarPage() {
  * (experiments, tasks, reminders, planned steps, other calendars). `week` is a day of that week.
  */
 export function WeekCalendar({ week, onWeek }: { week: string; onWeek: (day: string) => void }) {
+  const hostId = useId();
   const weekStart = useNotebook((s) => weekStartDay(s.weekStart));
   const today = localDate();
   const ws = startOfWeek(week, weekStart);
@@ -1670,77 +1731,81 @@ export function WeekCalendar({ week, onWeek }: { week: string; onWeek: (day: str
   const rootRef = useRef<HTMLDivElement>(null);
   useSwipe(rootRef, true, (dir) => onWeek(addDays(ws, 7 * dir)));
   return (
-    <div className="gc-weekblock" ref={rootRef}>
-      <div className="gc-weekblock-head">
-        <span className="gc-weekblock-title">
-          <CalendarRange aria-hidden="true" /> {weekTitle(ws)}
-        </span>
-        <span className="gc-cal-nav">
-          {ws !== thisWeek && (
-            <button className="btn btn-sm" onClick={() => onWeek(today)}>
-              This week
+    <CalHostContext.Provider value={hostId}>
+      <div className="gc-weekblock" ref={rootRef} data-cal-host={hostId}>
+        <div className="gc-weekblock-head">
+          <span className="gc-weekblock-title">
+            <CalendarRange aria-hidden="true" /> {weekTitle(ws)}
+          </span>
+          <span className="gc-cal-nav">
+            {ws !== thisWeek && (
+              <button className="btn btn-sm" onClick={() => onWeek(today)}>
+                This week
+              </button>
+            )}
+            <button className="icon-btn icon-btn-sm" title="Previous week" aria-label="Previous week" onClick={() => onWeek(addDays(ws, -7))}>
+              <ChevronLeft />
             </button>
-          )}
-          <button className="icon-btn icon-btn-sm" title="Previous week" aria-label="Previous week" onClick={() => onWeek(addDays(ws, -7))}>
-            <ChevronLeft />
-          </button>
-          <button className="icon-btn icon-btn-sm" title="Next week" aria-label="Next week" onClick={() => onWeek(addDays(ws, 7))}>
-            <ChevronRight />
-          </button>
-          <button
-            className="icon-btn icon-btn-sm"
-            title="Open the calendar"
-            aria-label="Open the calendar"
-            onClick={() => navigate({ name: 'calendar' })}
-          >
-            <CalendarDays />
-          </button>
-        </span>
-      </div>
-      <div className="gc-weekblock-days">
-        {days.map((day) => {
-          const list = items.filter((i) => i.start <= day && i.end >= day);
-          const d = parseYmd(day);
-          const name = d.toLocaleDateString(LOCALE, { weekday: 'long', month: 'long', day: 'numeric' });
-          return (
-            <section
-              key={day}
-              className={`gc-weekblock-day ${day === today ? 'is-today' : ''} ${isWeekend(day) ? 'is-weekend' : ''}`}
-              aria-label={name}
+            <button className="icon-btn icon-btn-sm" title="Next week" aria-label="Next week" onClick={() => onWeek(addDays(ws, 7))}>
+              <ChevronRight />
+            </button>
+            <button
+              className="icon-btn icon-btn-sm"
+              title="Open the calendar"
+              aria-label="Open the calendar"
+              onClick={() => navigate({ name: 'calendar' })}
             >
-              <header className="gc-weekblock-dayhead">
-                <span className="gc-weekblock-wd">{d.toLocaleDateString(LOCALE, { weekday: 'short' })}</span>
-                <span className="gc-weekblock-num">{d.getDate()}</span>
-              </header>
-              {list.map((item) => {
-                const className = `gc-cal-item tone-${item.color} ${item.done ? 'is-done' : ''} ${item.planned ? 'is-planned' : ''} ${item.ready ? 'is-ready' : ''} is-${item.kind === 'card' ? 'task' : item.kind}`;
-                const time = day === item.start ? ('short' as const) : false;
-                // Tasks and checklist reminders are ticked off here too.
-                return checkable(item) ? (
-                  <div key={item.key} className={`${className} has-check`} title={itemTitle(item)}>
-                    <input
-                      type="checkbox"
-                      className="gc-cal-check"
-                      checked={item.done}
-                      aria-label={`Done: ${item.title}`}
-                      onChange={(e) => tick(item, e.target.checked)}
-                    />
-                    <button className="gc-cal-open" onClick={(e) => open(item, e.currentTarget)}>
-                      <ItemLabel item={item} time={time} icon={item.kind !== 'card'} />
+              <CalendarDays />
+            </button>
+          </span>
+        </div>
+        <div className="gc-weekblock-days">
+          {days.map((day) => {
+            const list = items.filter((i) => i.start <= day && i.end >= day);
+            const d = parseYmd(day);
+            const name = d.toLocaleDateString(LOCALE, { weekday: 'long', month: 'long', day: 'numeric' });
+            return (
+              <section
+                key={day}
+                className={`gc-weekblock-day ${day === today ? 'is-today' : ''} ${isWeekend(day) ? 'is-weekend' : ''}`}
+                aria-label={name}
+              >
+                <header className="gc-weekblock-dayhead">
+                  <span className="gc-weekblock-wd">{d.toLocaleDateString(LOCALE, { weekday: 'short' })}</span>
+                  <span className="gc-weekblock-num">{d.getDate()}</span>
+                </header>
+                {list.map((item) => {
+                  const className = `gc-cal-item tone-${item.color} ${item.done ? 'is-done' : ''} ${item.planned ? 'is-planned' : ''} ${item.ready ? 'is-ready' : ''} is-${item.kind === 'card' ? 'task' : item.kind}`;
+                  const time = day === item.start ? ('short' as const) : false;
+                  const editable = canEditDoc(item.doc);
+                  // Tasks and checklist reminders are ticked off here too.
+                  return checkable(item) ? (
+                    <div key={item.key} className={`${className} has-check`} title={itemTitle(item)}>
+                      <input
+                        type="checkbox"
+                        className="gc-cal-check"
+                        checked={item.done}
+                        disabled={!editable}
+                        aria-label={`Done: ${item.title}`}
+                        onChange={(e) => tick(item, e.target.checked)}
+                      />
+                      <button className="gc-cal-open" onClick={(e) => open(item, e.currentTarget, hostId)}>
+                        <ItemLabel item={item} time={time} icon={item.kind !== 'card'} />
+                      </button>
+                    </div>
+                  ) : (
+                    <button key={item.key} className={className} title={itemTitle(item)} onClick={(e) => open(item, e.currentTarget, hostId)}>
+                      <ItemLabel item={item} time={time} />
                     </button>
-                  </div>
-                ) : (
-                  <button key={item.key} className={className} title={itemTitle(item)} onClick={(e) => open(item, e.currentTarget)}>
-                    <ItemLabel item={item} time={time} />
-                  </button>
-                );
-              })}
-            </section>
-          );
-        })}
+                  );
+                })}
+              </section>
+            );
+          })}
+        </div>
+        <EventPeek />
+        <PlanPeek />
       </div>
-      <EventPeek />
-      <PlanPeek />
-    </div>
+    </CalHostContext.Provider>
   );
 }

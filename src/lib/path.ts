@@ -119,7 +119,7 @@ export function encodeLinkPath(path: string): string {
 
 /** Split a stored (decoded) link into its file path and "#fragment". A "#" inside a file name stays in the path. */
 export function splitFragment(href: string): [string, string] {
-  const m = /^(.*\.[A-Za-z0-9]+)(#[^/]*)$/.exec(href);
+  const m = /^(.*\.(?:md|markdown|pdf))(#[^/]*)$/i.exec(href) ?? /^(.*\.[A-Za-z0-9]+)(#[^/.]*)$/.exec(href);
   return m ? [m[1], m[2]] : [href, ''];
 }
 

@@ -11,7 +11,7 @@
  * - lines are joined into paragraphs, and words split by a hyphen at the end of a line are rejoined.
  */
 import type { JSONContent } from '@tiptap/core';
-import type { Box, PdfFont, PdfInfo, PdfPageData } from './types';
+import { FIGURE_SRC, type Box, type PdfFont, type PdfInfo, type PdfPageData } from './types';
 
 export interface Figure {
   /** Referenced by image nodes as `src: "figure:<id>"`. */
@@ -32,7 +32,7 @@ export interface PdfConversion {
   stats: { pages: number; headings: number; steps: number; lists: number; tables: number; figures: number; words: number };
 }
 
-export const FIGURE_SRC = 'figure:';
+export { FIGURE_SRC };
 
 // ───────────────────────────── characters ─────────────────────────────
 

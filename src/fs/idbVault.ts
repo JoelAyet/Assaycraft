@@ -263,13 +263,28 @@ export class IdbVault implements Vault {
   }
 
   async moveFile(from: string, to: string): Promise<void> {
+    const parts = splitPath(to);
+    if (!parts.length) throw new VaultError('Invalid path');
     const fromPath = splitPath(from).join('/');
-    const toPath = splitPath(to).join('/');
+    const toPath = parts.join('/');
     if (fromPath === toPath) return;
     const src = await this.file(fromPath);
     if (!src || src.kind !== 'file') throw new VaultError(`Not found: ${from}`, 'not-found');
-    const data = src.data ?? '';
-    await this.write(toPath, data instanceof ArrayBuffer ? new Blob([data], { type: src.type ?? '' }) : data);
-    await this.remove(fromPath);
+    this.changed(fromPath);
+    this.changed(toPath);
+    const now = Date.now();
+    const data = src.data instanceof ArrayBuffer ? src.data.slice(0) : src.data;
+    const size = src.size ?? sizeOf(data);
+    const rec: Rec = { ...src, path: toPath, data, size, lastModified: src.lastModified || now };
+    const tx = this.tx([FILES, META], 'readwrite');
+    const meta = tx.objectStore(META);
+    const files = tx.objectStore(FILES);
+    for (let i = 1; i < parts.length; i++) meta.put({ path: parts.slice(0, i).join('/'), kind: 'directory', lastModified: now } satisfies Meta);
+    files.put(rec);
+    meta.put(metaOf(rec));
+    files.delete(fromPath);
+    meta.delete(fromPath);
+    await txDone(tx);
+    this.stats.set(toPath, { stat: { size, lastModified: rec.lastModified }, at: Date.now() });
   }
 }

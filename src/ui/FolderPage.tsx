@@ -169,7 +169,7 @@ export function FolderPage({ path }: { path: string }) {
               <button key={f} className="gc-subfolder" onClick={() => navigate({ name: 'folder', path: f })}>
                 <Folder />
                 <span>{basename(f)}</span>
-                <span className="muted">{Object.values(docs).filter((d) => d.kind === 'entry' && isInside(d.path, f)).length}</span>
+                <span className="muted">{entries.filter((d) => isInside(d.path, f)).length}</span>
               </button>
             ))}
           </div>
@@ -194,7 +194,18 @@ export function FolderPage({ path }: { path: string }) {
             </thead>
             <tbody>
               {rows.map((d) => (
-                <tr key={d.path} onClick={() => navigate({ name: 'doc', path: d.path })} onContextMenu={(e) => openContextMenu(e, entryMenu(d))}>
+                <tr
+                  key={d.path}
+                  tabIndex={0}
+                  onClick={() => navigate({ name: 'doc', path: d.path })}
+                  onKeyDown={(e) => {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      navigate({ name: 'doc', path: d.path });
+                    }
+                  }}
+                  onContextMenu={(e) => openContextMenu(e, entryMenu(d))}
+                >
                   <td className="col-id">
                     {d.id ? <span className="id-chip">{d.id}</span> : <span className="id-chip is-planned">{unnumberedEntryLabel(d)}</span>}
                   </td>

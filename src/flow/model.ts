@@ -111,7 +111,7 @@ export function flowToMarkdown(input: FlowData): string {
     const title = s.title.replace(/\s+/g, ' ').trim();
     const text =
       s.ref && s.href
-        ? `[${`${s.ref} ${title}`.trim().replace(/[\\[\]]/g, '\\$&')}](${encodeLinkPath(s.href)})`
+        ? `[${`${s.ref} ${title}`.trim().replace(/[\\[\]*_`~<>]/g, '\\$&')}](${encodeLinkPath(s.href)})`
         : escapeText(title) || 'Untitled step';
     lines.push(`${i + 1}. ${text}`);
   });

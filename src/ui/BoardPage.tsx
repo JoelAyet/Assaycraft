@@ -20,7 +20,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import { openFailedDialog, failedMenu, repeatExperiment, troubleshootExperiment } from './failedNext';
-import { BUILTIN_EXPERIMENTS_BOARD, getState, navigate, setState, toast, useNotebook } from '../notebook/store';
+import { BUILTIN_EXPERIMENTS_BOARD, getState, navigate, openPeek, toast, useNotebook } from '../notebook/store';
 import {
   isPlannedEntry,
   LAYOUT,
@@ -54,7 +54,9 @@ function dueInfo(due: string | undefined, done: boolean): { label: string; tone:
   const label = d.toLocaleDateString(LOCALE, { month: 'short', day: 'numeric' });
   if (done) return { label, tone: 'gray' };
   if (due < today) return { label, tone: 'red' };
-  const tomorrow = localDate(new Date(Date.now() + 86400000));
+  const tom = new Date();
+  tom.setDate(tom.getDate() + 1);
+  const tomorrow = localDate(tom);
   if (due === today) return { label: 'Today', tone: 'orange' };
   if (due === tomorrow) return { label: 'Tomorrow', tone: 'yellow' };
   return { label, tone: 'gray' };
@@ -77,6 +79,7 @@ interface KanbanProps {
   doneColumn?: string;
   /** Extra classes of a card (a failed experiment's). */
   cardClass?: (doc: DocMeta) => string;
+  canMove?: (doc: DocMeta) => boolean;
 }
 
 function QuickAdd({ onAdd, noun = 'card' }: { onAdd: (title: string) => void; noun?: string }) {
@@ -138,10 +141,12 @@ function Kanban({
   doneColumn,
   noun,
   cardClass,
+  canMove,
 }: KanbanProps) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [indicator, setIndicator] = useState<{ col: string; index: number } | null>(null);
   const colRefs = useRef(new Map<string, HTMLDivElement>());
+  const movable = (d: DocMeta) => (canMove ? canMove(d) : true);
   const known = new Set(columns.map((c) => c.id));
   const orphan = items.filter((d) => !d.status || !known.has(d.status));
   const allColumns: StatusOption[] = orphan.length ? [{ id: '__none__', name: 'No status', color: 'gray' }, ...columns] : columns;
@@ -186,7 +191,7 @@ function Kanban({
     } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       const r = e.currentTarget.getBoundingClientRect();
       openContextMenu({ clientX: r.left + 16, clientY: r.top + 16, preventDefault: () => e.preventDefault() }, cardMenu(d));
-    } else if (e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    } else if (movable(d) && e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
       e.preventDefault();
       const at = columns.findIndex((c) => c.id === d.status);
       const to = columns[at + (e.key === 'ArrowRight' ? 1 : -1)];
@@ -204,7 +209,7 @@ function Kanban({
     setIndicator(null);
     setDragging(null);
     const doc = items.find((d) => d.path === path);
-    if (!doc || col === '__none__') return;
+    if (!doc || col === '__none__' || !movable(doc)) return;
     const list = (grouped.get(col) ?? []).filter((d) => d.path !== path);
     const idx = indexAt(col, e.clientY);
     onDrop(doc, col, list[idx] ?? null, list[idx - 1] ?? null);
@@ -256,8 +261,12 @@ function Kanban({
                   {indicator?.col === col.id && indicator.index === i && dragging !== d.path && <div className="gc-drop-line" />}
                   <article
                     className={`gc-card ${dragging === d.path ? 'is-dragging' : ''} ${col.id === doneColumn ? 'is-done' : ''} ${cardClass?.(d) ?? ''}`}
-                    draggable
+                    draggable={movable(d)}
                     onDragStart={(e) => {
+                      if (!movable(d)) {
+                        e.preventDefault();
+                        return;
+                      }
                       e.dataTransfer.setData(CARD_MIME, d.path);
                       e.dataTransfer.effectAllowed = 'move';
                       setTimeout(() => setDragging(d.path), 0);
@@ -272,7 +281,7 @@ function Kanban({
                     // key or Shift+F10 shows its menu, Alt+← and Alt+→ move it to the next column.
                     tabIndex={0}
                     data-path={d.path}
-                    aria-keyshortcuts="Enter Shift+F10 Alt+ArrowLeft Alt+ArrowRight"
+                    aria-keyshortcuts={movable(d) ? 'Enter Shift+F10 Alt+ArrowLeft Alt+ArrowRight' : 'Enter Shift+F10'}
                     onKeyDown={(e) => onCardKey(e, d)}
                   >
                     {renderCard(d, col.id === doneColumn)}
@@ -329,6 +338,7 @@ function editStatuses() {
 
 function ExperimentsBoard() {
   const docs = useNotebook((s) => s.docs);
+  const canEdit = (d: DocMeta) => !d.locked;
   const byId = useMemo(() => entriesById(Object.values(docs)), [docs]);
   const statuses = useNotebook((s) => s.config.entryStatuses);
   const folders = useNotebook((s) => s.folders);
@@ -377,13 +387,14 @@ function ExperimentsBoard() {
         sortItems={sort}
         quickAdd={false}
         doneColumn="completed"
+        canMove={canEdit}
         cardClass={(d) => {
           const planned = isPlannedEntry(d);
           const ready = planned && !!d.date && d.date <= today;
           return [d.status === 'failed' ? 'is-failed' : '', planned ? 'is-planned' : '', ready ? 'is-ready' : ''].filter(Boolean).join(' ');
         }}
         onDrop={(doc, column) => {
-          if (doc.status === column) return;
+          if (!canEdit(doc) || doc.status === column) return;
           if (!doc.id && column !== 'planned' && column !== 'cancelled') {
             void startPlannedExperiment(doc.path, { status: column }).then((finalPath) => {
               if (finalPath && column === 'failed') {
@@ -414,7 +425,7 @@ function ExperimentsBoard() {
               {d.locked && <span className="muted gc-card-lock">locked</span>}
             </div>
             <div className="gc-card-title">{d.title}</div>
-            {isPlannedEntry(d) && (
+            {isPlannedEntry(d) && canEdit(d) && (
               <div className="gc-card-next">
                 <button
                   className={`btn btn-sm ${d.date && d.date <= today ? 'btn-primary' : ''}`}
@@ -430,16 +441,18 @@ function ExperimentsBoard() {
             )}
             {d.status === 'failed' && (
               <div className="gc-card-next">
-                <button
-                  className="btn btn-sm"
-                  title="Add a section to work out why it failed"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void troubleshootExperiment(d);
-                  }}
-                >
-                  <Stethoscope /> Troubleshoot
-                </button>
+                {canEdit(d) && (
+                  <button
+                    className="btn btn-sm"
+                    title="Add a section to work out why it failed"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void troubleshootExperiment(d);
+                    }}
+                  >
+                    <Stethoscope /> Troubleshoot
+                  </button>
+                )}
                 <button
                   className="btn btn-sm"
                   title="A copy of it to do again, planned for today"
@@ -499,6 +512,7 @@ function TaskBoard({ folder }: { folder: string }) {
   const boardPath = join(folder, LAYOUT.boardFile);
   const board = useNotebook((s) => s.docs[boardPath]);
   const docs = useNotebook((s) => s.docs);
+  const canEdit = (d: DocMeta) => !d.locked;
   const [q, setQ] = useState('');
   const [colorFor, setColorFor] = useState<string | null>(null);
   const [priority, setPriority] = useState<Priority | 'none' | ''>('');
@@ -524,6 +538,7 @@ function TaskBoard({ folder }: { folder: string }) {
     );
 
   const columns = board.columns ?? [];
+  const colorCol = colorFor ? columns.find((c) => c.id === colorFor) : undefined;
   const setColumns = (next: StatusOption[]) => patchMeta(boardPath, { columns: next }, 200);
   const cardsAre = boardCards(board);
   const noun = cardNoun(cardsAre);
@@ -628,14 +643,18 @@ function TaskBoard({ folder }: { folder: string }) {
   ];
 
   const cardMenu = (d: DocMeta): MenuItemSpec[] => [
-    { label: 'Open', icon: <Pencil />, onSelect: () => setState({ peek: d.path }) },
+    { label: 'Open', icon: <Pencil />, onSelect: () => openPeek(d.path) },
     { label: 'Open as page', icon: <KanbanSquare />, onSelect: () => navigate({ name: 'doc', path: d.path }) },
-    'sep',
-    ...columns
-      .filter((c) => c.id !== d.status)
-      .map((c) => ({ label: `Move to ${c.name}`, onSelect: () => patchMeta(d.path, { status: c.id }, 200) })),
-    'sep',
-    { label: 'Delete', icon: <Trash2 />, danger: true, onSelect: () => void trashDoc(d.path) },
+    ...(canEdit(d)
+      ? [
+          'sep' as const,
+          ...columns
+            .filter((c) => c.id !== d.status)
+            .map((c) => ({ label: `Move to ${c.name}`, onSelect: () => patchMeta(d.path, { status: c.id }, 200) })),
+          'sep' as const,
+          { label: 'Delete', icon: <Trash2 />, danger: true, onSelect: () => void trashDoc(d.path) },
+        ]
+      : []),
   ];
 
   return (
@@ -679,12 +698,14 @@ function TaskBoard({ folder }: { folder: string }) {
         quickAdd
         noun={noun}
         doneColumn={doneColumn}
+        canMove={canEdit}
         onDrop={(doc, column, before, after) => {
+          if (!canEdit(doc)) return;
           const order = orderBetween(before, after);
           if (doc.status !== column || doc.order !== order) patchMeta(doc.path, { status: column, order }, 200);
         }}
         onAdd={(column, title) => void createCard(folder, { status: column, title, open: !title })}
-        onOpen={(d) => setState({ peek: d.path })}
+        onOpen={(d) => openPeek(d.path)}
         cardMenu={cardMenu}
         columnMenu={columnMenu}
         onAddColumn={() =>
@@ -734,16 +755,19 @@ function TaskBoard({ folder }: { folder: string }) {
           );
         }}
       />
-      {colorFor && (
+      {colorCol && (
         <Popover
-          anchor={document.querySelector<HTMLElement>(`[data-col-id="${colorFor}"] .gc-col-head`) ?? new DOMRect(window.innerWidth / 2, 120, 0, 0)}
+          anchor={
+            document.querySelector<HTMLElement>(`[data-col-id="${CSS.escape(colorCol.id)}"] .gc-col-head`) ??
+            new DOMRect(window.innerWidth / 2, 120, 0, 0)
+          }
           onClose={() => setColorFor(null)}
         >
           <div className="menu-label">Column color</div>
           <ColumnColor
-            col={columns.find((c) => c.id === colorFor)!}
+            col={colorCol}
             onPick={(color) => {
-              setColumns(columns.map((c) => (c.id === colorFor ? { ...c, color } : c)));
+              setColumns(columns.map((c) => (c.id === colorCol.id ? { ...c, color } : c)));
               setColorFor(null);
             }}
           />

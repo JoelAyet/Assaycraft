@@ -97,9 +97,9 @@ function offlineCache(): Plugin {
         hash.update(name).update(readFileSync(path));
       }
       files.sort();
-      const source = readFileSync(join(root, 'src/offline/sw.js'), 'utf8')
-        .replace("'__VERSION__'", JSON.stringify(hash.digest('hex').slice(0, 12)))
-        .replace('__FILES__', JSON.stringify(files));
+      const swTemplate = readFileSync(join(root, 'src/offline/sw.js'), 'utf8');
+      hash.update('src/offline/sw.js').update(swTemplate);
+      const source = swTemplate.replace("'__VERSION__'", JSON.stringify(hash.digest('hex').slice(0, 12))).replace('__FILES__', JSON.stringify(files));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });
     },
   };

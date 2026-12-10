@@ -204,14 +204,14 @@ export function parseFreezers(text: string): Freezers {
       }
       const freezer = freezers.find((f) => f.id === str(b.freezer))!;
       const rack = b.rack !== undefined ? clampInt(b.rack, 1, 12, 1) : 1;
-      const depth = b.depth !== undefined ? clampInt(b.depth, 1, 12, 1) : 0;
+      const depth = b.depth !== undefined && Number(b.depth) > 0 ? clampInt(b.depth, 1, 12, 1) : 0;
       return {
         id: str(b.id),
         name: str(b.name) || 'Box',
         freezer: freezer.id,
         shelf: clampInt(b.shelf, 1, freezer.shelves, 1),
         ...(rack > 1 ? { rack } : {}),
-        ...(depth > 1 ? { depth } : {}),
+        ...(depth >= 1 ? { depth } : {}),
         rows,
         cols,
         slots,
@@ -317,8 +317,8 @@ export function removeFreezer(f: Freezers, id: string): Freezers | null {
 function normalizeBoxRack(b: Box): Box {
   const { rack, depth, ...rest } = b;
   const r = rack !== undefined ? clampInt(rack, 1, 12, 1) : 1;
-  const d = depth !== undefined ? clampInt(depth, 1, 12, 1) : 0;
-  return { ...rest, ...(r > 1 ? { rack: r } : {}), ...(d > 1 ? { depth: d } : {}) };
+  const d = depth !== undefined && depth > 0 ? clampInt(depth, 1, 12, 1) : 0;
+  return { ...rest, ...(r > 1 ? { rack: r } : {}), ...(d >= 1 ? { depth: d } : {}) };
 }
 
 export function addBox(f: Freezers, box: Box): Freezers {

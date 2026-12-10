@@ -629,16 +629,21 @@ export function IncludeView({ node, selected, editor, deleteNode, getPos }: Node
   }, [open, target?.path, target?.mtime]);
 
   const inline = async () => {
-    const pos = getPos();
-    if (typeof pos !== 'number' || !target) return;
+    const startPos = getPos();
+    if (typeof startPos !== 'number' || !target) return;
     const { body } = await readDoc(target.path);
     const doc = parseMarkdown(body).toJSON();
     const expanded = await expandIncludes(doc, target.path.split('/').slice(0, -1).join('/'), resolveInclude, [target.id]);
     const relocated = await relocateContent(expanded, '', { folder: ctx.folder, id: ctx.docId });
+    if (editor.isDestroyed) return;
+    const pos = getPos();
+    if (typeof pos !== 'number') return;
+    const cur = editor.state.doc.nodeAt(pos);
+    if (!cur || cur.type.name !== node.type.name) return;
     editor
       .chain()
       .focus()
-      .insertContentAt({ from: pos, to: pos + node.nodeSize }, relocated.content ?? [])
+      .insertContentAt({ from: pos, to: pos + cur.nodeSize }, relocated.content ?? [])
       .run();
   };
 
