@@ -45,6 +45,8 @@ export interface DetectedBoxSpec {
   rack: number;
   shelf: number;
   depth: number;
+  rows?: number;
+  cols?: number;
 }
 
 export interface DetectedFreezerSection {
@@ -72,6 +74,8 @@ export interface StockColumnMapping {
   rackCol: number;
   depthCol: number;
   notesCol: number;
+  collectionCol?: number;
+  typeCol?: number;
 }
 
 export interface ParsedStockRow {
@@ -92,6 +96,7 @@ export interface ParsedStockRow {
 export interface ParsedBoxGroup {
   key: string;
   label: string;
+  rawBoxName?: string;
   boxNumber?: number;
   rows: ParsedStockRow[];
   recommendedSize: BoxDims;
@@ -153,6 +158,8 @@ export interface CandidateBox {
   rack: number;
   shelf: number;
   depth: number;
+  rows: number;
+  cols: number;
   freeSlots: number;
   totalSlots: number;
   isPlanned: boolean;
@@ -168,6 +175,7 @@ export interface ImportSummary {
   tubesPlaced: number;
   tubesSkipped: number;
   collectionPaths: string[];
+  firstFreezerId?: string;
   firstBoxId?: string;
 }
 
@@ -199,6 +207,53 @@ export function dimsForOption(opt: BoxSizeOption, tubeCount: number): BoxDims {
   if (opt === '5x5') return { rows: 5, cols: 5 };
   if (tubeCount > 81) return { rows: 10, cols: 10 };
   return { rows: 9, cols: 9 };
+}
+
+export function parseBoxSizeText(raw: string): BoxDims | undefined {
+  const s = raw.trim().toLowerCase();
+  if (!s) return undefined;
+  const m = /(\d{1,2})\s*[x×*]\s*(\d{1,2})/.exec(s);
+  if (m) {
+    const rows = Math.min(26, Math.max(1, Number(m[1])));
+    const cols = Math.min(24, Math.max(1, Number(m[2])));
+    if (rows >= 2 && cols >= 2) return { rows, cols };
+  }
+  if (/^81(?:\b|\s*wells?)/.test(s)) return { rows: 9, cols: 9 };
+  if (/^100(?:\b|\s*wells?)/.test(s)) return { rows: 10, cols: 10 };
+  if (/^96(?:\b|\s*wells?)/.test(s)) return { rows: 8, cols: 12 };
+  if (/^25(?:\b|\s*wells?)/.test(s)) return { rows: 5, cols: 5 };
+  return undefined;
+}
+
+export function parseExplicitStockType(raw: string): string | undefined {
+  const s = raw.trim().toLowerCase();
+  if (!s) return undefined;
+  if (/^(?:primer|primers|oligo|oligos)$/.test(s)) return 'primer';
+  if (/^(?:plasmid|plasmids|vector|vectors|construct|constructs)$/.test(s)) return 'plasmid';
+  if (/^(?:glycerol|glycerol\s*stocks?|strains?|bacteria|yeast)$/.test(s)) return 'glycerol';
+  if (/^(?:seed|seeds|seed\s*stocks?)$/.test(s)) return 'seed';
+  if (/^(?:antibod(?:y|ies))$/.test(s)) return 'antibody';
+  if (/^(?:cell[- ]?lines?)$/.test(s)) return 'cell-line';
+  if (/^(?:other|chemicals?|reagents?)$/.test(s)) return 'other';
+  return undefined;
+}
+
+function cleanFileStem(fileName: string): string {
+  return fileName
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normBoxKey(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/\be\.?\s*coli\b/g, 'ecoli')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 export function sanitizeStockPrefix(raw: string, fallback = 'ST-'): string {
@@ -585,33 +640,91 @@ function extractFrontViewFreezerSections(sheet: WorkbookSheet): RawSection[] {
 function extractBoxTableSections(sheet: WorkbookSheet): { sections: DetectedFreezerSection[]; headerRow: number } | null {
   const { grid, merges } = sheet;
   const byCell = buildMergeLookup(merges);
-  for (let hr = 0; hr < Math.min(10, grid.length); hr++) {
+  for (let hr = 0; hr < Math.min(20, grid.length); hr++) {
     const row = grid[hr];
     const norm = row.map((c) => c.trim().toLowerCase());
-    const boxCol = norm.findIndex((h) => /^(?:box|box\s*(?:name|no\.?|id)|cryobox|caixa|caja)$/i.test(h));
-    const freezerCol = norm.findIndex((h) => /^freezer$/i.test(h));
-    const shelfCol = norm.findIndex((h) => /^(?:shelf|drawer|balda|calaix)$/i.test(h));
-    const rackCol = norm.findIndex((h) => /^(?:rack|tower|torre)$/i.test(h));
-    const depthCol = norm.findIndex((h) => /^(?:depth|slot|drawer\s*slot|position\s*in\s*drawer)$/i.test(h));
+    const boxCol = norm.findIndex((h) => /^(?:box|box\s*(?:name|no\.?|id)|cryobox|caixa|caja)(?:\s*\(.*\))?$/i.test(h));
+    const freezerCol = norm.findIndex((h) => /^(?:freezer|freezer\s*name)(?:\s*\(.*\))?$/i.test(h));
+    const shelfCol = norm.findIndex((h) => /^(?:shelf|drawer|drawer\s*\/\s*shelf|shelf\s*\/\s*drawer|balda|calaix)(?:\s*\(.*\))?$/i.test(h));
+    const rackCol = norm.findIndex((h) => /^(?:rack|tower|torre)(?:\s*\(.*\))?$/i.test(h));
+    const depthCol = norm.findIndex((h) => /^(?:depth|slot|slot\s*in\s*drawer|drawer\s*slot|position\s*in\s*drawer)(?:\s*\(.*\))?$/i.test(h));
+    const sizeCol = norm.findIndex((h) => /^(?:box\s*size|size|grid|dimensions?|wells?)(?:\s*\(.*\))?$/i.test(h));
     const hasCoords = (freezerCol >= 0 ? 1 : 0) + (shelfCol >= 0 ? 1 : 0) + (rackCol >= 0 ? 1 : 0) >= 1;
     const hasBioCols = norm.some((h) =>
-      /^(?:#|id|gene|vector|plasmid|insert|promoter|sequence|seq|strain|species|resistance|antibody|well|position)$/i.test(h),
+      /^(?:#|id|stock\s*id|gene|vector|plasmid|insert|promoter|sequence|seq|strain|species|resistance|bact(?:erial)?\s*resistance|plant\s*resistance|antibody|well)$/i.test(
+        h,
+      ),
     );
     if (boxCol < 0 || !hasCoords || hasBioCols) continue;
 
-    const groups = new Map<string, { boxName: string; shelf: number; rack: number; depth: number }[]>();
+    // Parse optional Freezer Cabinet Settings key-value rows above the box table header
+    let metaFreezerName = '';
+    let metaTemp = '';
+    let metaRacks = 0;
+    let metaShelves = 0;
+    let metaBoxesPerDrawer = 0;
+    for (let rr = 0; rr < hr; rr++) {
+      const cells = (grid[rr] ?? []).map((c) => c.trim());
+      const kIdx = cells.findIndex(Boolean);
+      if (kIdx < 0) continue;
+      const key = cells[kIdx];
+      const val = cells.slice(kIdx + 1).find(Boolean) ?? '';
+      if (!val) continue;
+      if (/^freezer(?:\s*name)?(?:\s*\(.*\))?$/i.test(key)) metaFreezerName = val;
+      else if (/^temp(?:erature)?(?:\s*\(.*\))?$/i.test(key)) {
+        metaTemp = /(?:80|20|4)\s*[°º]?\s*c|ln2|nitrogen|fridge|cold/i.test(val) ? inferTemperature([val]) : val;
+      } else if (/^(?:total\s*)?racks?\b/i.test(key)) {
+        const n = parseInt(val, 10);
+        if (n >= 1 && n <= 12) metaRacks = n;
+      } else if (/^(?:total\s*)?(?:drawers?|shelves)\b/i.test(key)) {
+        const n = parseInt(val, 10);
+        if (n >= 1 && n <= 20) metaShelves = n;
+      } else if (/^(?:boxes|slots)\s*per\s*(?:drawer|shelf)\b|^drawer\s*depth\b/i.test(key)) {
+        const n = parseInt(val, 10);
+        if (n >= 1 && n <= 12) metaBoxesPerDrawer = n;
+      }
+    }
+
+    const defaultFreezerName =
+      metaFreezerName ||
+      (!/^(?:\d+\.\s*)?(?:organization|organisation|layout|boxes|freezer\s*map|sheet\s*\d+)$/i.test(sheet.name.trim())
+        ? sheet.name.trim()
+        : cleanFileStem(sheet.fileName)) ||
+      '−80 °C Freezer';
+
+    const groups = new Map<string, { boxName: string; shelf: number; rack: number; depth: number; dims?: BoxDims }[]>();
     for (let r = hr + 1; r < grid.length; r++) {
       const boxName = cleanFreezerBoxLabel(grid[r]?.[boxCol] ?? '');
       if (!boxName) continue;
-      const fName = freezerCol >= 0 ? mergedValueAt(grid, byCell, r, freezerCol) || sheet.name : sheet.name;
-      const sNum = Math.max(1, parseInt(mergedValueAt(grid, byCell, r, shelfCol), 10) || 1);
-      const rNum = Math.max(1, parseInt(mergedValueAt(grid, byCell, r, rackCol), 10) || 1);
-      const dNum = depthCol >= 0 ? Math.max(1, parseInt(mergedValueAt(grid, byCell, r, depthCol), 10) || 0) : 0;
+      const fName = freezerCol >= 0 ? mergedValueAt(grid, byCell, r, freezerCol) || defaultFreezerName : defaultFreezerName;
+      const sNum = Math.min(20, Math.max(1, parseInt(mergedValueAt(grid, byCell, r, shelfCol), 10) || 1));
+      const rNum = Math.min(12, Math.max(1, parseInt(mergedValueAt(grid, byCell, r, rackCol), 10) || 1));
+      const dNum = depthCol >= 0 ? Math.min(12, Math.max(1, parseInt(mergedValueAt(grid, byCell, r, depthCol), 10) || 0)) : 0;
+      const dims = sizeCol >= 0 ? parseBoxSizeText(mergedValueAt(grid, byCell, r, sizeCol)) : undefined;
       const list = groups.get(fName) ?? [];
-      list.push({ boxName, shelf: sNum, rack: rNum, depth: dNum });
+      list.push({ boxName, shelf: sNum, rack: rNum, depth: dNum, dims });
       groups.set(fName, list);
     }
-    if (!groups.size) return null;
+
+    if (!groups.size) {
+      if (!metaFreezerName && !metaRacks && !metaShelves) return null;
+      return {
+        headerRow: hr,
+        sections: [
+          {
+            id: `${sheet.name}-sec-0`,
+            name: defaultFreezerName,
+            temp: metaTemp || inferTemperature([defaultFreezerName, sheet.name, sheet.fileName]),
+            racks: Math.min(12, Math.max(1, metaRacks || 4)),
+            shelves: Math.min(20, Math.max(1, metaShelves || 5)),
+            boxesPerDrawer: Math.min(12, Math.max(1, metaBoxesPerDrawer || 4)),
+            targetFreezerId: 'new',
+            boxSize: { rows: 9, cols: 9 },
+            boxes: [],
+          },
+        ],
+      };
+    }
 
     const sections: DetectedFreezerSection[] = [];
     for (const [fName, items] of groups.entries()) {
@@ -626,16 +739,17 @@ function extractBoxTableSections(sheet: WorkbookSheet): { sections: DetectedFree
           name: item.boxName,
           rack: item.rack,
           shelf: item.shelf,
-          depth: nextDepth,
+          depth: Math.min(12, nextDepth),
+          ...(item.dims ? { rows: item.dims.rows, cols: item.dims.cols } : {}),
         });
       }
-      const racks = Math.min(12, Math.max(1, ...boxes.map((b) => b.rack)));
-      const shelves = Math.min(20, Math.max(1, ...boxes.map((b) => b.shelf)));
-      const boxesPerDrawer = Math.min(12, Math.max(1, ...boxes.map((b) => b.depth)));
+      const racks = Math.min(12, Math.max(metaRacks || 1, ...boxes.map((b) => b.rack)));
+      const shelves = Math.min(20, Math.max(metaShelves || 1, ...boxes.map((b) => b.shelf)));
+      const boxesPerDrawer = Math.min(12, Math.max(metaBoxesPerDrawer || 1, ...boxes.map((b) => b.depth)));
       sections.push({
         id: `${sheet.name}-sec-${sections.length}`,
         name: fName,
-        temp: inferTemperature([fName, sheet.name, sheet.fileName]),
+        temp: metaTemp || inferTemperature([fName, sheet.name, sheet.fileName]),
         racks,
         shelves,
         boxesPerDrawer,
@@ -650,12 +764,11 @@ function extractBoxTableSections(sheet: WorkbookSheet): { sections: DetectedFree
 }
 
 export function extractFreezerSections(sheet: WorkbookSheet): DetectedFreezerSection[] {
+  const tbl = extractBoxTableSections(sheet);
+  if (tbl) return tbl.sections;
   const side = extractSideViewFreezerSections(sheet);
   const rawSections = side.length ? side : extractFrontViewFreezerSections(sheet);
-  if (!rawSections.length) {
-    const tbl = extractBoxTableSections(sheet);
-    return tbl ? tbl.sections : [];
-  }
+  if (!rawSections.length) return [];
   const sheetText = sheet.grid.slice(0, 5).flat().join(' ');
   const temp = inferTemperature([sheet.name, sheet.fileName, sheetText]);
 
@@ -815,7 +928,7 @@ function boxGridToParsedStocks(
 // ───────────────────────────── Mode 4: Stock Table Detection ─────────────────────────────
 
 const STOCK_HEADER_RE =
-  /^(?:#|id|no\.?|num(?:ber)?|name|stock|promoter|gene|insert|vector|plasmid|backbone|tag|resistance|bact\s*r|plant\s*r|strain|species|effector|box|box\s*num(?:ber)?|caixa|caja|comment|comments?|notes?|procedence|source|well|pos(?:ition)?|location|sequence|oligo)$/i;
+  /^(?:#|id|no\.?|num(?:ber)?|name|stock|collection|type|kind|promoter|gene|insert|vector|plasmid|backbone|tag|resistance|bact\s*r|plant\s*r|bacterial\s*resistance|plant\s*resistance|strain|species|effector|box|box\s*name|box\s*num(?:ber)?|caixa|caja|comment|comments?|notes?|procedence|source|well|pos(?:ition)?|location|sequence|oligo)$/i;
 
 export function detectHeaderRow(grid: string[][]): number {
   let bestRow = 0;
@@ -825,7 +938,10 @@ export function detectHeaderRow(grid: string[][]): number {
     if (cells.length < 2) continue;
     let hits = 0;
     for (const c of cells) {
-      if (STOCK_HEADER_RE.test(c) || /\b(?:promoter|gene|vector|plasmid|insert|resistance|comment|sequence|strain|species|name|box)\b/i.test(c)) {
+      if (
+        STOCK_HEADER_RE.test(c) ||
+        /\b(?:promoter|gene|vector|plasmid|insert|resistance|comment|sequence|strain|species|name|box|collection)\b/i.test(c)
+      ) {
         hits++;
       }
     }
@@ -866,6 +982,8 @@ export function detectStockMapping(sheet: WorkbookSheet, headerRowIdx?: number):
   const rackCol = norm.findIndex((h) => /^(?:rack|tower|torre)$/i.test(h));
   const depthCol = norm.findIndex((h) => /^(?:depth|drawer\s*slot)$/i.test(h));
   const notesCol = norm.findIndex((h) => /^(?:comments?|notes?|description)$/i.test(h));
+  const collectionCol = norm.findIndex((h) => /^(?:collection|stock\s*collection|collection\s*name)$/i.test(h));
+  const typeCol = norm.findIndex((h) => /^(?:type|kind|stock\s*type|category)$/i.test(h));
 
   return {
     headerRow: hr,
@@ -880,6 +998,8 @@ export function detectStockMapping(sheet: WorkbookSheet, headerRowIdx?: number):
     rackCol,
     depthCol,
     notesCol,
+    collectionCol,
+    typeCol,
   };
 }
 
@@ -902,7 +1022,11 @@ function chooseFallbackNameCols(headers: string[], m: StockColumnMapping): numbe
     /^description$/i,
   ];
   const picks: number[] = [];
-  const skip = new Set([m.idCol, m.boxCol, m.posCol, m.rowCol, m.colCol, m.freezerCol, m.shelfCol, m.rackCol, m.depthCol]);
+  const skip = new Set(
+    [m.idCol, m.boxCol, m.posCol, m.rowCol, m.colCol, m.freezerCol, m.shelfCol, m.rackCol, m.depthCol, m.collectionCol ?? -1, m.typeCol ?? -1].filter(
+      (i) => i >= 0,
+    ),
+  );
   for (const re of priority) {
     const idx = headers.findIndex((h, i) => !skip.has(i) && re.test(h.trim()));
     if (idx >= 0 && !picks.includes(idx)) picks.push(idx);
@@ -916,8 +1040,27 @@ function chooseFallbackNameCols(headers: string[], m: StockColumnMapping): numbe
   return picks;
 }
 
+function synthesizeConstructName(headerCols: string[], row: string[]): string {
+  const getVal = (re: RegExp) => {
+    const idx = headerCols.findIndex((h) => re.test(h.trim()));
+    if (idx < 0) return '';
+    const v = (row[idx] ?? '').trim();
+    return v && !isPlaceholderValue(v) ? v : '';
+  };
+  const promoter = getVal(/^promoter$/i);
+  const gene = getVal(/^(?:gene|insert|effector|target)$/i);
+  const tag = getVal(/^tag$/i);
+  const vector = getVal(/^(?:vector|plasmid|backbone)$/i);
+  const core = [promoter, gene, tag].filter(Boolean);
+  if (core.length >= 2) return core.join(' · ');
+  if (gene && vector) return `${gene} · ${vector}`;
+  return '';
+}
+
+const GENERIC_STOCK_SHEET_RE = /^(?:\d+\.\s*)?(?:tubes?|stocks?|samples?|items?|inventory|sheet\s*\d+)$/i;
+
 function cleanBoxGroupLabel(raw: string, collectionTitle: string): { label: string; boxNumber?: number } {
-  let clean = raw
+  const clean = raw
     .replace(/\b(?:comen[cç]a\s*aqu[ií]|inici|start)\b/gi, '')
     .replace(/^[-–—:\s]+|[-–—:\s]+$/g, '')
     .replace(/\s+/g, ' ')
@@ -927,10 +1070,16 @@ function cleanBoxGroupLabel(raw: string, collectionTitle: string): { label: stri
     const n = Number(numMatch[1]);
     const rest = numMatch[2].replace(/^[-–—:\s]+|[-–—:\s]+$/g, '').trim();
     const short = rest ? `Box ${n} · ${rest}` : `Box ${n}`;
+    if (!collectionTitle || GENERIC_STOCK_SHEET_RE.test(collectionTitle.trim())) {
+      return { label: short, boxNumber: n };
+    }
     return { label: `${collectionTitle} · ${short}`, boxNumber: n };
   }
   if (/^\d+$/.test(clean)) {
     const n = Number(clean);
+    if (!collectionTitle || GENERIC_STOCK_SHEET_RE.test(collectionTitle.trim())) {
+      return { label: `Box ${n}`, boxNumber: n };
+    }
     return { label: `${collectionTitle} · Box ${n}`, boxNumber: n };
   }
   return { label: clean || collectionTitle };
@@ -1023,10 +1172,10 @@ export function parseStockTableSheet(
   const stockTypeId = opts.stockTypeId || inferStockType(sheet.name, headerCols);
   const hasExplicitName = mapping.nameCol >= 0;
   const fallbackNameCols = hasExplicitName ? [] : chooseFallbackNameCols(headerCols, mapping);
+  const allFallbackNameCols = hasExplicitName ? chooseFallbackNameCols(headerCols, mapping) : fallbackNameCols;
 
   // Determine how `boxCol` behaves across rows:
-  // If vertical merges exist or >= 2 distinct non-empty markers (or >= 10% rows filled), forward-fill box labels.
-  // Otherwise (e.g. a single stray "1" halfway down a 40-row single-box sheet), treat whole sheet as 1 box.
+  // If vertical merges exist, first data row names a box, >=2 distinct markers, or >=15% rows filled, forward-fill box labels.
   let shouldForwardFillBox = false;
   if (mapping.boxCol >= 0) {
     const boxMerges = merges.some((m) => m.c1 <= mapping.boxCol && m.c2 >= mapping.boxCol && m.r2 > hr);
@@ -1040,7 +1189,9 @@ export function parseStockTableSheet(
         nonEmptyBoxVals.add(v.toLowerCase());
       }
     }
-    shouldForwardFillBox = boxMerges || nonEmptyBoxVals.size >= 2 || (boxPopulated / dataRows >= 0.15 && nonEmptyBoxVals.size >= 1);
+    const firstRowBox = hr + 1 < grid.length ? mergedValueAt(grid, byCell, hr + 1, mapping.boxCol) : '';
+    shouldForwardFillBox =
+      boxMerges || Boolean(firstRowBox) || nonEmptyBoxVals.size >= 2 || (boxPopulated / dataRows >= 0.15 && nonEmptyBoxVals.size >= 1);
   }
 
   // Output column layout
@@ -1051,6 +1202,7 @@ export function parseStockTableSheet(
     if (i === mapping.idCol) return;
     if (i === mapping.boxCol || i === mapping.freezerCol || i === mapping.shelfCol || i === mapping.rackCol || i === mapping.depthCol) return;
     if (i === mapping.posCol || i === mapping.rowCol || i === mapping.colCol) return;
+    if (i === mapping.collectionCol || i === mapping.typeCol) return;
     const label = i === mapping.nameCol ? 'Name' : i === mapping.notesCol ? 'Notes' : h;
     // Avoid colliding column header names (append index suffix if duplicate)
     let uniqueLabel = label;
@@ -1091,7 +1243,7 @@ export function parseStockTableSheet(
     }
 
     // Check if row is a repeated header row or pure empty row (ignoring carry-forward box column)
-    const nonBoxNonEmpty = row.some((v, c) => c !== mapping.boxCol && v.trim() !== '');
+    const nonBoxNonEmpty = row.some((v, c) => c !== mapping.boxCol && c !== mapping.collectionCol && c !== mapping.typeCol && v.trim() !== '');
     if (!nonBoxNonEmpty) continue;
 
     const rawId = mapping.idCol >= 0 ? (row[mapping.idCol] ?? '').trim() : '';
@@ -1138,8 +1290,11 @@ export function parseStockTableSheet(
     // Build Name
     let name = hasExplicitName ? (row[mapping.nameCol] ?? '').trim() : '';
     if (!name || isPlaceholderValue(name)) {
+      name = synthesizeConstructName(headerCols, row);
+    }
+    if (!name || isPlaceholderValue(name)) {
       const parts: string[] = [];
-      for (const c of fallbackNameCols) {
+      for (const c of allFallbackNameCols) {
         const val = (row[c] ?? '').trim();
         if (!val || isPlaceholderValue(val)) continue;
         parts.push(val);
@@ -1147,7 +1302,9 @@ export function parseStockTableSheet(
       }
       if (!parts.length) {
         for (let c = 0; c < headerLen; c++) {
-          if (c === mapping.idCol || c === mapping.boxCol || c === mapping.posCol) continue;
+          if (c === mapping.idCol || c === mapping.boxCol || c === mapping.posCol || c === mapping.collectionCol || c === mapping.typeCol) {
+            continue;
+          }
           const val = (row[c] ?? '').trim();
           if (val && !isPlaceholderValue(val)) {
             parts.push(val);
@@ -1234,6 +1391,7 @@ export function parseStockTableSheet(
       groups.push({
         key,
         label,
+        ...(cIdx === 0 && rawG.rawBox ? { rawBoxName: rawG.rawBox } : {}),
         ...(cIdx === 0 && cleaned.boxNumber !== undefined ? { boxNumber: cleaned.boxNumber } : {}),
         rows: chunk,
         recommendedSize: dimsForOption(sizeOpt, chunk.length),
@@ -1259,14 +1417,14 @@ export function parseStockTableSheet(
 
 export function detectSheetMode(sheet: WorkbookSheet): SheetMode {
   if (shouldSkipNonDataSheet(sheet)) return 'skip';
+  const boxTable = extractBoxTableSections(sheet);
+  if (boxTable && boxTable.sections.length > 0) return 'box-table';
   const sideSections = extractSideViewFreezerSections(sheet);
   if (sideSections.length > 0) return 'freezer-map';
   const wellGrids = extractBoxWellGrids(sheet);
   if (wellGrids.boxes.length > 0) return 'box-grid';
   const frontSections = extractFrontViewFreezerSections(sheet);
   if (frontSections.length > 0) return 'freezer-map';
-  const boxTable = extractBoxTableSections(sheet);
-  if (boxTable && boxTable.sections.length > 0) return 'box-table';
   return 'stock-table';
 }
 
@@ -1365,6 +1523,8 @@ export function buildCandidateBoxes(existing: Freezers | undefined, drafts: Anal
         rack: rackOf(b),
         shelf: b.shelf,
         depth: b.depth ?? 1,
+        rows: b.rows,
+        cols: b.cols,
         freeSlots: Math.max(0, cap - taken),
         totalSlots: cap,
         isPlanned: false,
@@ -1381,7 +1541,9 @@ export function buildCandidateBoxes(existing: Freezers | undefined, drafts: Anal
           : d.combinedFreezerName;
       for (const sec of d.sections) {
         for (const b of sec.boxes) {
-          const cap = sec.boxSize.rows * sec.boxSize.cols;
+          const rows = b.rows ?? sec.boxSize.rows;
+          const cols = b.cols ?? sec.boxSize.cols;
+          const cap = rows * cols;
           out.push({
             key: `planned:${b.id}`,
             name: b.name,
@@ -1390,6 +1552,8 @@ export function buildCandidateBoxes(existing: Freezers | undefined, drafts: Anal
             rack: b.rack,
             shelf: shelfOffset + b.shelf,
             depth: b.depth,
+            rows,
+            cols,
             freeSlots: cap,
             totalSlots: cap,
             isPlanned: true,
@@ -1402,7 +1566,9 @@ export function buildCandidateBoxes(existing: Freezers | undefined, drafts: Anal
         const targetFreezerName =
           sec.targetFreezerId !== 'new' && existing ? (existing.freezers.find((x) => x.id === sec.targetFreezerId)?.name ?? sec.name) : sec.name;
         for (const b of sec.boxes) {
-          const cap = sec.boxSize.rows * sec.boxSize.cols;
+          const rows = b.rows ?? sec.boxSize.rows;
+          const cols = b.cols ?? sec.boxSize.cols;
+          const cap = rows * cols;
           out.push({
             key: `planned:${b.id}`,
             name: b.name,
@@ -1411,6 +1577,8 @@ export function buildCandidateBoxes(existing: Freezers | undefined, drafts: Anal
             rack: b.rack,
             shelf: b.shelf,
             depth: b.depth,
+            rows,
+            cols,
             freeSlots: cap,
             totalSlots: cap,
             isPlanned: true,
@@ -1420,6 +1588,43 @@ export function buildCandidateBoxes(existing: Freezers | undefined, drafts: Anal
     }
   }
   return out;
+}
+
+function requiredDimsForGroup(rows: ParsedStockRow[]): { rows: number; cols: number; maxLinear: number } {
+  let maxRow = 0;
+  let maxCol = 0;
+  let maxLinear = 0;
+  for (const row of rows) {
+    if (!row.posHint) continue;
+    if (row.posHint.startsWith('__LIN:')) {
+      const n = Number(row.posHint.slice(6));
+      if (Number.isFinite(n) && n > maxLinear) maxLinear = n;
+      continue;
+    }
+    const p = parsePos(row.posHint);
+    if (p) {
+      if (p.row + 1 > maxRow) maxRow = p.row + 1;
+      if (p.col + 1 > maxCol) maxCol = p.col + 1;
+    }
+  }
+  return { rows: maxRow, cols: maxCol, maxLinear };
+}
+
+function candFitsGroup(cand: CandidateBox, groupSize: number, req: { rows: number; cols: number; maxLinear: number }): boolean {
+  const neededCap = Math.max(groupSize, req.maxLinear);
+  const isEmpty = cand.freeSlots === cand.totalSlots;
+  if (!isEmpty) {
+    return cand.freeSlots >= groupSize && req.rows <= cand.rows && req.cols <= cand.cols && req.maxLinear <= cand.totalSlots;
+  }
+  const fitRows = Math.max(cand.rows, req.rows);
+  const fitCols = Math.max(cand.cols, req.cols);
+  if (fitRows <= 26 && fitCols <= 24 && fitRows * fitCols >= neededCap) return true;
+  if (neededCap <= 100) {
+    const expRows = Math.max(fitRows, 10);
+    const expCols = Math.max(fitCols, 10);
+    return expRows <= 26 && expCols <= 24 && expRows * expCols >= neededCap;
+  }
+  return false;
 }
 
 export function suggestBoxTargets(
@@ -1436,11 +1641,14 @@ export function suggestBoxTargets(
     const grpInfo = tokenizeMatchText(`${sheet.collectionTitle} ${g.label}`);
     const grpNumber = g.boxNumber;
     const isUnnumberedMultiGroup = grpNumber === undefined && groupCount > 1;
+    const explicitDims = requiredDimsForGroup(g.rows);
+    const rawGroupNorm = normBoxKey(g.rawBoxName ?? '');
+    const labelNorm = normBoxKey(g.label);
 
     let best: { cand: CandidateBox; score: number } | null = null;
     for (const cand of candidates) {
       if (usedKeys.has(cand.key)) continue;
-      // Exact coordinate hints win immediately if free capacity exists
+      // Exact coordinate hints win immediately if free capacity & explicit wells fit
       if (
         g.targetRack &&
         g.targetShelf &&
@@ -1448,10 +1656,23 @@ export function suggestBoxTargets(
         cand.shelf === g.targetShelf &&
         (!g.targetDepth || cand.depth === g.targetDepth) &&
         (!g.targetFreezerName || cand.freezerName.toLowerCase().includes(g.targetFreezerName.toLowerCase())) &&
-        cand.freeSlots >= g.rows.length
+        candFitsGroup(cand, g.rows.length, explicitDims)
       ) {
         best = { cand, score: 100 };
         break;
+      }
+
+      // Exact normalized box-name match (handles generic "Box 1" / "Box 2" and exact template names cleanly)
+      const candNorm = normBoxKey(cand.name);
+      if (candNorm && ((rawGroupNorm && candNorm === rawGroupNorm) || (labelNorm && candNorm === labelNorm))) {
+        if (candFitsGroup(cand, g.rows.length, explicitDims)) {
+          const freezerMatch = !g.targetFreezerName || cand.freezerName.toLowerCase().includes(g.targetFreezerName.toLowerCase());
+          const exactScore = freezerMatch ? 95 : 85;
+          if (!best || exactScore > best.score) {
+            best = { cand, score: exactScore };
+          }
+        }
+        continue;
       }
 
       const candInfo = tokenizeMatchText(cand.name);
@@ -1495,9 +1716,7 @@ export function suggestBoxTargets(
         score += grpNumber === 1 ? 1.5 : -2;
       }
 
-      // Capacity check: either fits as-is, or empty/compatible 9x9 planned/existing box can expand up to 10x10 (100 tubes)
-      const effectiveCap = cand.totalSlots === cand.freeSlots && cand.totalSlots < 100 && g.rows.length <= 100 ? 100 : cand.freeSlots;
-      if (effectiveCap < g.rows.length) continue;
+      if (!candFitsGroup(cand, g.rows.length, explicitDims)) continue;
 
       if (score >= 4.5 && (!best || score > best.score)) {
         best = { cand, score };
@@ -1515,6 +1734,18 @@ export function suggestBoxTargets(
   return assignments;
 }
 
+function pickDominantType(counts: Map<string, number>): string | undefined {
+  let bestType: string | undefined;
+  let bestCount = 0;
+  for (const [tid, cnt] of counts.entries()) {
+    if (cnt > bestCount) {
+      bestCount = cnt;
+      bestType = tid;
+    }
+  }
+  return bestType;
+}
+
 export function analyzeWorkbookSheets(
   sheets: WorkbookSheet[],
   existingFreezers?: Freezers,
@@ -1527,54 +1758,241 @@ export function analyzeWorkbookSheets(
     for (const s of d.stockItems ?? []) existingById.set(s.id.toUpperCase(), { path: d.path, id: s.id, name: s.name });
   }
 
-  const drafts: AnalyzedSheet[] = sheets.map((sheet, idx) => {
+  const initialMeta = sheets.map((sheet) => {
     const mode = detectSheetMode(sheet);
-    const enabled = mode !== 'skip';
-    const key = `${sheet.fileName}::${sheet.name}::${idx}`;
     const sections = mode === 'freezer-map' || mode === 'box-table' ? extractFreezerSections(sheet) : [];
-    const mapping = detectStockMapping(sheet);
-    const stockTypeId = inferStockType(sheet.name, sheet.grid[mapping.headerRow] ?? []);
-    const idPrefix = inferIdPrefixFromSheet(sheet, mapping, takenPrefixes);
-    takenPrefixes.add(idPrefix.toUpperCase());
+    return { sheet, mode, sections };
+  });
+  const primaryFreezerName = initialMeta.find((m) => m.sections.length > 0 && m.sections[0].name.trim())?.sections[0].name.trim() || '';
 
-    let parsedStocks: ParsedStockTableResult;
-    if (mode === 'box-grid') {
-      const wellGrid = extractBoxWellGrids(sheet);
-      parsedStocks = boxGridToParsedStocks(sheet, wellGrid, idPrefix, existingById);
-    } else if (mode === 'stock-table') {
-      parsedStocks = parseStockTableSheet(sheet, mapping, {
+  const drafts: AnalyzedSheet[] = [];
+
+  initialMeta.forEach(({ sheet, mode, sections }, idx) => {
+    const enabled = mode !== 'skip';
+
+    if (mode !== 'stock-table') {
+      const mapping = detectStockMapping(sheet);
+      const stockTypeId = inferStockType(sheet.name, sheet.grid[mapping.headerRow] ?? []);
+      const idPrefix = inferIdPrefixFromSheet(sheet, mapping, takenPrefixes);
+      takenPrefixes.add(idPrefix.toUpperCase());
+      const parsedStocks: ParsedStockTableResult =
+        mode === 'box-grid'
+          ? boxGridToParsedStocks(sheet, extractBoxWellGrids(sheet), idPrefix, existingById)
+          : {
+              columns: ['ID', 'Name', 'Location', 'Notes'],
+              rows: [],
+              groups: [],
+              prefix: idPrefix,
+              stockTypeId,
+              synthesizedName: false,
+            };
+      const totalBoxes = sections.reduce((sum, s) => sum + s.boxes.length, 0);
+      drafts.push({
+        key: `${sheet.fileName}::${sheet.name}::${idx}`,
+        fileName: sheet.fileName,
+        sheetName: sheet.name,
+        sheet,
+        enabled,
+        detectedMode: mode,
+        mode,
+        rowCount: mode === 'freezer-map' || mode === 'box-table' ? totalBoxes : parsedStocks.rows.length,
+        sections,
+        combineSections: false,
+        combinedFreezerName: sheet.name,
+        combinedFreezerTemp: sections[0]?.temp ?? inferTemperature([sheet.name, sheet.fileName]),
+        combinedTargetFreezerId: 'new',
         collectionTitle: sheet.name,
-        idPrefix,
-        stockTypeId,
+        targetCollectionPath: 'new',
+        stockTypeId: parsedStocks.stockTypeId,
+        idPrefix: parsedStocks.prefix,
+        mapping,
+        parsedStocks,
+        placeInFreezers: parsedStocks.rows.length > 0,
+        targetFreezerKey: 'auto-new',
         boxSizeOption: 'auto',
+        boxAssignments: {},
       });
-    } else {
-      parsedStocks = {
-        columns: ['ID', 'Name', 'Location', 'Notes'],
-        rows: [],
-        groups: [],
-        prefix: idPrefix,
-        stockTypeId,
-        synthesizedName: false,
-      };
+      return;
     }
 
-    const totalBoxes = sections.reduce((sum, s) => sum + s.boxes.length, 0);
-    return {
-      key,
+    // Stock-table: inspect Collection & Type columns to split multi-collection sheets cleanly
+    const mapping = detectStockMapping(sheet);
+    const byCell = buildMergeLookup(sheet.merges);
+    const hr = mapping.headerRow;
+    const rawHeaders = sheet.grid[hr] ?? [];
+    const headerLen = (() => {
+      let last = -1;
+      rawHeaders.forEach((h, i) => {
+        if (h.trim()) last = i;
+      });
+      return Math.max(0, last + 1);
+    })();
+    const headerCols = rawHeaders.slice(0, headerLen).map((h, i) => h.trim() || `Col ${i + 1}`);
+    const colCol = mapping.collectionCol ?? -1;
+    const typeCol = mapping.typeCol ?? -1;
+    const hasBoxCol = mapping.boxCol >= 0;
+
+    let shouldForwardFillBox = false;
+    if (hasBoxCol) {
+      const boxMerges = sheet.merges.some((m) => m.c1 <= mapping.boxCol && m.c2 >= mapping.boxCol && m.r2 > hr);
+      const nonEmptyBoxVals = new Set<string>();
+      let boxPopulated = 0;
+      const dataRows = Math.max(1, sheet.grid.length - hr - 1);
+      for (let r = hr + 1; r < sheet.grid.length; r++) {
+        const v = (sheet.grid[r]?.[mapping.boxCol] ?? '').trim();
+        if (v) {
+          boxPopulated++;
+          nonEmptyBoxVals.add(v.toLowerCase());
+        }
+      }
+      const firstRowBox = hr + 1 < sheet.grid.length ? mergedValueAt(sheet.grid, byCell, hr + 1, mapping.boxCol) : '';
+      shouldForwardFillBox =
+        boxMerges || Boolean(firstRowBox) || nonEmptyBoxVals.size >= 2 || (boxPopulated / dataRows >= 0.15 && nonEmptyBoxVals.size >= 1);
+    }
+
+    interface Bucket {
+      normKey: string;
+      title: string;
+      hasExplicitName: boolean;
+      rows: string[][];
+      typeCounts: Map<string, number>;
+    }
+    const buckets: Bucket[] = [];
+    const bucketByKey = new Map<string, Bucket>();
+    let curBox = shouldForwardFillBox ? mergedValueAt(sheet.grid, byCell, hr + 1, mapping.boxCol) || 'Box 1' : '';
+    let curCol = '';
+
+    for (let r = hr + 1; r < sheet.grid.length; r++) {
+      const row = sheet.grid[r] ?? [];
+      if (hasBoxCol && shouldForwardFillBox) {
+        const bVal = mergedValueAt(sheet.grid, byCell, r, mapping.boxCol);
+        if (bVal) curBox = bVal;
+      }
+      if (colCol >= 0) {
+        const cVal = mergedValueAt(sheet.grid, byCell, r, colCol);
+        if (cVal) curCol = cVal;
+      }
+      const hasData = row.some((v, c) => c !== mapping.boxCol && c !== colCol && c !== typeCol && v.trim() !== '');
+      if (!hasData) continue;
+
+      const rawId = mapping.idCol >= 0 ? (row[mapping.idCol] ?? '').trim() : '';
+      const isRepeatHeader =
+        rawId &&
+        mapping.idCol >= 0 &&
+        rawId.toLowerCase() === (headerCols[mapping.idCol] ?? '').toLowerCase() &&
+        headerCols.filter((h, i) => i !== mapping.boxCol && (row[i] ?? '').trim().toLowerCase() === h.trim().toLowerCase()).length >= 2;
+      if (isRepeatHeader || rawId.toLowerCase() === 'xxx') continue;
+
+      const colTitle = curCol.trim();
+      const normKey = colTitle ? colTitle.toLowerCase() : '__DEFAULT__';
+      let bucket = bucketByKey.get(normKey);
+      if (!bucket) {
+        bucket = {
+          normKey,
+          title: colTitle,
+          hasExplicitName: Boolean(colTitle),
+          rows: [],
+          typeCounts: new Map(),
+        };
+        bucketByKey.set(normKey, bucket);
+        buckets.push(bucket);
+      }
+      const rowCopy = [...row];
+      if (hasBoxCol && shouldForwardFillBox && curBox) rowCopy[mapping.boxCol] = curBox;
+      for (const hc of [mapping.freezerCol, mapping.shelfCol, mapping.rackCol, mapping.depthCol]) {
+        if (hc >= 0) {
+          const mv = mergedValueAt(sheet.grid, byCell, r, hc);
+          if (mv) rowCopy[hc] = mv;
+        }
+      }
+      bucket.rows.push(rowCopy);
+
+      if (typeCol >= 0) {
+        const explicitT = parseExplicitStockType(mergedValueAt(sheet.grid, byCell, r, typeCol));
+        if (explicitT) bucket.typeCounts.set(explicitT, (bucket.typeCounts.get(explicitT) ?? 0) + 1);
+      }
+    }
+
+    const defaultTitle = GENERIC_STOCK_SHEET_RE.test(sheet.name.trim()) && primaryFreezerName ? `${primaryFreezerName} Stocks` : sheet.name;
+
+    if (buckets.length >= 2) {
+      const headerWidth = Math.max(headerLen, sheet.grid[hr]?.length ?? 0);
+      const headerSlice = (sheet.grid[hr] ?? []).slice(0, headerWidth);
+      buckets.forEach((b, bi) => {
+        const colTitle = b.hasExplicitName ? b.title : defaultTitle;
+        const virtualSheet: WorkbookSheet = {
+          fileName: sheet.fileName,
+          name: colTitle,
+          grid: [headerSlice, ...b.rows],
+          merges: [],
+        };
+        const virtualMapping = detectStockMapping(virtualSheet, 0);
+        const explicitTypeId = pickDominantType(b.typeCounts);
+        const stockTypeId = explicitTypeId || inferStockType(colTitle, headerSlice);
+        const idPrefix = inferIdPrefixFromSheet(virtualSheet, virtualMapping, takenPrefixes);
+        takenPrefixes.add(idPrefix.toUpperCase());
+        const parsedStocks = parseStockTableSheet(virtualSheet, virtualMapping, {
+          collectionTitle: colTitle,
+          idPrefix,
+          stockTypeId,
+          boxSizeOption: 'auto',
+        });
+        drafts.push({
+          key: `${sheet.fileName}::${sheet.name}::${idx}::${bi}`,
+          fileName: sheet.fileName,
+          sheetName: `${sheet.name} · ${colTitle}`,
+          sheet: virtualSheet,
+          enabled,
+          detectedMode: mode,
+          mode,
+          rowCount: parsedStocks.rows.length,
+          sections: [],
+          combineSections: false,
+          combinedFreezerName: colTitle,
+          combinedFreezerTemp: inferTemperature([sheet.name, sheet.fileName]),
+          combinedTargetFreezerId: 'new',
+          collectionTitle: colTitle,
+          targetCollectionPath: 'new',
+          stockTypeId: parsedStocks.stockTypeId,
+          idPrefix: parsedStocks.prefix,
+          mapping: virtualMapping,
+          parsedStocks,
+          placeInFreezers: parsedStocks.rows.length > 0,
+          targetFreezerKey: 'auto-new',
+          boxSizeOption: 'auto',
+          boxAssignments: {},
+        });
+      });
+      return;
+    }
+
+    const singleBucket = buckets[0];
+    const singleTitle = singleBucket?.hasExplicitName ? singleBucket.title : defaultTitle;
+    const explicitTypeId = singleBucket ? pickDominantType(singleBucket.typeCounts) : undefined;
+    const stockTypeId = explicitTypeId || inferStockType(singleTitle, sheet.grid[hr] ?? []);
+    const idPrefix = inferIdPrefixFromSheet(sheet, mapping, takenPrefixes);
+    takenPrefixes.add(idPrefix.toUpperCase());
+    const parsedStocks = parseStockTableSheet(sheet, mapping, {
+      collectionTitle: singleTitle,
+      idPrefix,
+      stockTypeId,
+      boxSizeOption: 'auto',
+    });
+    drafts.push({
+      key: `${sheet.fileName}::${sheet.name}::${idx}`,
       fileName: sheet.fileName,
       sheetName: sheet.name,
       sheet,
       enabled,
       detectedMode: mode,
       mode,
-      rowCount: mode === 'freezer-map' || mode === 'box-table' ? totalBoxes : parsedStocks.rows.length,
-      sections,
+      rowCount: parsedStocks.rows.length,
+      sections: [],
       combineSections: false,
       combinedFreezerName: sheet.name,
-      combinedFreezerTemp: sections[0]?.temp ?? inferTemperature([sheet.name, sheet.fileName]),
+      combinedFreezerTemp: inferTemperature([sheet.name, sheet.fileName]),
       combinedTargetFreezerId: 'new',
-      collectionTitle: sheet.name,
+      collectionTitle: singleTitle,
       targetCollectionPath: 'new',
       stockTypeId: parsedStocks.stockTypeId,
       idPrefix: parsedStocks.prefix,
@@ -1584,7 +2002,7 @@ export function analyzeWorkbookSheets(
       targetFreezerKey: 'auto-new',
       boxSizeOption: 'auto',
       boxAssignments: {},
-    };
+    });
   });
 
   // Run fuzzy box matching across all active stock sheets against existing + planned boxes
@@ -1712,8 +2130,10 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
       for (const sec of d.sections) {
         for (const spec of sec.boxes) {
           const bId = newFreezerId('b');
+          const rows = spec.rows ?? sec.boxSize.rows;
+          const cols = spec.cols ?? sec.boxSize.cols;
           plannedBoxMap.set(`planned:${spec.id}`, { boxId: bId, boxName: spec.name, freezerKey: fId });
-          resolvedBoxObjByKey.set(`planned:${spec.id}`, { id: bId, name: spec.name, rows: sec.boxSize.rows, cols: sec.boxSize.cols });
+          resolvedBoxObjByKey.set(`planned:${spec.id}`, { id: bId, name: spec.name, rows, cols });
         }
       }
     } else {
@@ -1722,8 +2142,10 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
         plannedFreezerMap.set(`planned-sec:${sec.id}`, fId);
         for (const spec of sec.boxes) {
           const bId = newFreezerId('b');
+          const rows = spec.rows ?? sec.boxSize.rows;
+          const cols = spec.cols ?? sec.boxSize.cols;
           plannedBoxMap.set(`planned:${spec.id}`, { boxId: bId, boxName: spec.name, freezerKey: fId });
-          resolvedBoxObjByKey.set(`planned:${spec.id}`, { id: bId, name: spec.name, rows: sec.boxSize.rows, cols: sec.boxSize.cols });
+          resolvedBoxObjByKey.set(`planned:${spec.id}`, { id: bId, name: spec.name, rows, cols });
         }
       }
     }
@@ -1751,7 +2173,15 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
           fKey = plannedFreezerMap.get(fKey) ?? needsFallbackFreezer();
         }
         const name = assign.newBoxName.trim() || g.label;
-        const dims = dimsForOption(d.boxSizeOption, g.rows.length);
+        const baseDims = dimsForOption(d.boxSizeOption, g.rows.length);
+        const reqDims = requiredDimsForGroup(g.rows);
+        const dims =
+          d.boxSizeOption === 'auto'
+            ? {
+                rows: Math.max(baseDims.rows, reqDims.rows, reqDims.maxLinear > 81 && reqDims.maxLinear <= 100 ? 10 : baseDims.rows),
+                cols: Math.max(baseDims.cols, reqDims.cols, reqDims.maxLinear > 81 && reqDims.maxLinear <= 100 ? 10 : baseDims.cols),
+              }
+            : baseDims;
         stockBoxSpecsToCreate.push({
           groupKey: g.key,
           name,
@@ -1839,11 +2269,18 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
               taken = new Set<string>();
               occupiedByBoxId.set(boxMeta.id, taken);
             }
-            // If an empty box (no taken slots yet) was 9x9 and needs >81 up to 100 tubes, expand to 10x10
-            const groupSize = parsedStocks.groups.find((g) => g.key === r.groupKey)?.rows.length ?? 0;
-            if (taken.size === 0 && boxMeta.rows * boxMeta.cols < groupSize && groupSize <= 100) {
-              boxMeta.rows = 10;
-              boxMeta.cols = 10;
+            const grpRows = parsedStocks.groups.find((g) => g.key === r.groupKey)?.rows ?? [];
+            const reqDims = requiredDimsForGroup(grpRows);
+            if (taken.size === 0) {
+              if (reqDims.rows > boxMeta.rows || reqDims.cols > boxMeta.cols) {
+                boxMeta.rows = Math.max(boxMeta.rows, reqDims.rows);
+                boxMeta.cols = Math.max(boxMeta.cols, reqDims.cols);
+              }
+              const neededCap = Math.max(grpRows.length, reqDims.maxLinear);
+              if (boxMeta.rows * boxMeta.cols < neededCap && neededCap <= 100) {
+                boxMeta.rows = Math.max(boxMeta.rows, 10);
+                boxMeta.cols = Math.max(boxMeta.cols, 10);
+              }
             }
             let chosenPos: string | null = null;
             if (r.posHint) {
@@ -1959,6 +2396,7 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
       let f: Freezers = { ...prev, freezers: [...prev.freezers], boxes: [...prev.boxes] };
 
       const ensureFreezer = (id: string, spec: Omit<Freezer, 'id'>) => {
+        if (!summary.firstFreezerId) summary.firstFreezerId = id;
         const existing = f.freezers.find((x) => x.id === id);
         if (existing) {
           // Expand dimensions non-destructively if imported layout requires more racks/shelves/depth
@@ -2055,8 +2493,8 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
                 shelf: Math.min(20, shelfOffset + spec.shelf),
                 rack: spec.rack,
                 depth: spec.depth,
-                rows: sizeMeta?.rows ?? sec.boxSize.rows,
-                cols: sizeMeta?.cols ?? sec.boxSize.cols,
+                rows: sizeMeta?.rows ?? spec.rows ?? sec.boxSize.rows,
+                cols: sizeMeta?.cols ?? spec.cols ?? sec.boxSize.cols,
                 slots: {},
               });
               summary.boxesCreated++;
@@ -2084,8 +2522,8 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
                 shelf: spec.shelf,
                 rack: spec.rack,
                 depth: spec.depth,
-                rows: sizeMeta?.rows ?? sec.boxSize.rows,
-                cols: sizeMeta?.cols ?? sec.boxSize.cols,
+                rows: sizeMeta?.rows ?? spec.rows ?? sec.boxSize.rows,
+                cols: sizeMeta?.cols ?? spec.cols ?? sec.boxSize.cols,
                 slots: {},
               });
               summary.boxesCreated++;
@@ -2113,6 +2551,7 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
           slots: {},
         });
         summary.boxesCreated++;
+        if (!summary.firstFreezerId && spec.freezerKey) summary.firstFreezerId = spec.freezerKey;
         if (!summary.firstBoxId) summary.firstBoxId = spec.boxId;
       }
 
@@ -2140,6 +2579,7 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
         const slot: Slot = { path: colPath, id: p.stockId };
         f.boxes[bIdx] = { ...box, slots: { ...box.slots, [p.pos]: slot } };
         summary.tubesPlaced++;
+        if (!summary.firstFreezerId && box.freezer) summary.firstFreezerId = box.freezer;
         if (!summary.firstBoxId) summary.firstBoxId = box.id;
         if (p.directColPath) placedDirectLocations.push({ path: colPath, id: p.stockId, boxName: box.name, pos: p.pos });
       };
@@ -2151,6 +2591,7 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
 
       return f;
     });
+    if (!summary.firstFreezerId && updated.freezers[0]) summary.firstFreezerId = updated.freezers[0].id;
     if (!summary.firstBoxId && updated.boxes[0]) summary.firstBoxId = updated.boxes[0].id;
     for (const loc of placedDirectLocations) {
       await writeLocation(loc.path, loc.id, { name: loc.boxName }, loc.pos);

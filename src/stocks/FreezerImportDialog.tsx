@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Box as BoxIcon, FileSpreadsheet, Grid3x3, Plus, Snowflake, Table2, TestTubes, Wand2 } from 'lucide-react';
+import { Box as BoxIcon, Download, FileSpreadsheet, Grid3x3, Plus, Snowflake, Table2, TestTubes, Wand2 } from 'lucide-react';
 import { pickFiles } from '../lib/download';
 import { readSpreadsheetFiles } from '../lib/xlsx';
 import { getState, navigate, toast, useNotebook } from '../notebook/store';
 import { Dialog, openDialog } from '../ui/overlay';
 import { BOX_SIZES, TEMPERATURES } from './freezers';
 import { freezerPath, loadFreezers, useFreezers } from './freezerActions';
+import { downloadFreezerTemplate } from './openFreezerImport';
 import { STOCK_TYPES } from './model';
 import {
   analyzeWorkbookSheets,
@@ -210,8 +211,9 @@ function FreezerImportWizard({ initialDrafts, initialSpace, close }: { initialDr
         summary.tubesPlaced && `${summary.tubesPlaced} ${summary.tubesPlaced === 1 ? 'tube' : 'tubes'} placed`,
       ].filter(Boolean);
       toast(parts.length ? `Imported ${parts.join(' · ')}.` : 'Nothing imported.', parts.length ? 'success' : undefined);
-      if (summary.firstBoxId) {
-        navigate({ name: 'stocks', path: freezerPath(initialSpace), id: summary.firstBoxId });
+      const targetId = summary.firstFreezerId ?? summary.firstBoxId;
+      if (targetId) {
+        navigate({ name: 'stocks', path: freezerPath(initialSpace), id: targetId });
       } else if (summary.collectionPaths[0]) {
         navigate({ name: 'stocks', path: summary.collectionPaths[0] });
       }
@@ -268,9 +270,19 @@ function FreezerImportWizard({ initialDrafts, initialSpace, close }: { initialDr
             <span className="muted" title={fileNames.join(', ')}>
               {fileNames.length === 1 ? fileNames[0] : `${fileNames.length} files · ${drafts.length} sheets`}
             </span>
-            <button type="button" className="btn btn-sm" onClick={() => void addFiles()}>
-              <Plus /> Add file…
-            </button>
+            <div className="gc-import-files-btns">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void downloadFreezerTemplate()}
+                title="Download universal Excel template (.xlsx)"
+              >
+                <Download /> Template
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => void addFiles()}>
+                <Plus /> Add file…
+              </button>
+            </div>
           </div>
           <div className="gc-template-list gc-import-sheets" role="listbox" aria-label="Worksheets">
             {drafts.map((d, i) => (

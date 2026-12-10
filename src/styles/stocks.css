@@ -1414,6 +1414,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.gc-import-files-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
 .gc-import-spaces {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

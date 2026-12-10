@@ -37,7 +37,7 @@ import { FilterField, NewButton, PageHead, PhoneBar, ViewBar } from '../ui/PageH
 import { openVersionHistory } from '../history/HistoryDialog';
 import { FreezerView, openPlaceDialog, retargetTubes, useAllFreezers, useTubePlaces } from './FreezerView';
 import { freezerPath, isFreezerPath } from './freezerActions';
-import { openFreezerImport } from './openFreezerImport';
+import { downloadFreezerTemplate, openFreezerImport } from './openFreezerImport';
 import { Dialog, MenuButton, confirmDialog, openContextMenu, openDialog, promptDialog, useSheetFocus, type MenuItemSpec } from '../ui/overlay';
 import { PHONE, useMediaQuery } from '../lib/useMedia';
 import { navigate, toast, useNotebook } from '../notebook/store';
@@ -879,6 +879,11 @@ function Collection({ meta, target, tabs }: { meta: DocMeta; target?: string; ta
       icon: <Snowflake />,
       onSelect: () => void openFreezerImport({ space: '', collectionPath: path }),
     },
+    {
+      label: 'Download Excel template (.xlsx)',
+      icon: <Download />,
+      onSelect: () => void downloadFreezerTemplate(),
+    },
     { label: 'Export as CSV', icon: <Download />, onSelect: exportCsv },
     { label: 'Version history…', icon: <FileClock />, onSelect: () => openVersionHistory(path) },
     'sep',
@@ -962,6 +967,11 @@ function Collection({ meta, target, tabs }: { meta: DocMeta; target?: string; ta
                     label: 'Import spreadsheet (.xlsx, .csv)…',
                     icon: <FileUp />,
                     onSelect: () => void openFreezerImport({ space: '', collectionPath: path }),
+                  },
+                  {
+                    label: 'Download Excel template (.xlsx)',
+                    icon: <Download />,
+                    onSelect: () => void downloadFreezerTemplate(),
                   },
                 ]}
               />
@@ -1116,7 +1126,10 @@ export function StocksPage({ path, id }: { path?: string; id?: string }) {
                 <NewButton
                   what="collection"
                   onClick={openNewCollectionDialog}
-                  more={[{ label: 'Import spreadsheet (.xlsx, .csv)…', icon: <FileUp />, onSelect: () => void openFreezerImport({ space: '' }) }]}
+                  more={[
+                    { label: 'Import spreadsheet (.xlsx, .csv)…', icon: <FileUp />, onSelect: () => void openFreezerImport({ space: '' }) },
+                    { label: 'Download Excel template (.xlsx)', icon: <Download />, onSelect: () => void downloadFreezerTemplate() },
+                  ]}
                 />
               }
             >
@@ -1132,6 +1145,9 @@ export function StocksPage({ path, id }: { path?: string; id?: string }) {
                 </button>
                 <button className="btn" onClick={() => void openFreezerImport({ space: '' })}>
                   <FileUp /> Import spreadsheet…
+                </button>
+                <button className="btn" onClick={() => void downloadFreezerTemplate()}>
+                  <Download /> Download Excel template
                 </button>
               </div>
             </div>

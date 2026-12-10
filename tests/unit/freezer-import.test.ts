@@ -1,12 +1,13 @@
-import { strToU8, zipSync } from 'fflate';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
 import { VaultError, type FileStat, type Vault, type VaultEntry, type WriteData } from '../../src/fs/types';
 import { closeNotebook, createStockCollection, flushWrite, openNotebook } from '../../src/notebook/actions';
 import { getState } from '../../src/notebook/store';
 import { columnName, parseXlsx, readSpreadsheetFiles } from '../../src/lib/xlsx';
 import { loadFreezers, useFreezers } from '../../src/stocks/freezerActions';
-import { capacity, placesOf, rackOf } from '../../src/stocks/freezers';
-import { STOCK_ID_RE, parseStockTable } from '../../src/stocks/model';
+import { boxesPerDrawerOf, capacity, placesOf, rackOf, racksOfFreezer } from '../../src/stocks/freezers';
+import { STOCK_ID_RE, parseStockTable, stockType } from '../../src/stocks/model';
+import { TEMPLATE_TUBE_COLUMNS, buildFreezerExportXlsx, buildFreezerTemplateXlsx } from '../../src/stocks/freezerTemplate';
 import {
   analyzeWorkbookSheets,
   detectSheetMode,
@@ -535,5 +536,169 @@ describe('box-grid, box-table, and stock-table parsing + fuzzy execution', () =>
     expect(topBox.shelf).toBe(1);
     expect(secondBox.shelf).toBe(4);
     expect(placesOf(freezers, 'NONE')).toEqual([]);
+  });
+});
+
+describe('universal Excel freezer template & lossless export round-trip', () => {
+  it('generates a schema-valid 3-sheet OOXML workbook with dropdown validations and exact headers', () => {
+    const bytes = buildFreezerTemplateXlsx();
+    const zip = unzipSync(bytes);
+    const dec = new TextDecoder();
+    const orgXml = dec.decode(zip['xl/worksheets/sheet1.xml']);
+    const tubesXml = dec.decode(zip['xl/worksheets/sheet2.xml']);
+
+    // Verify ECMA-376 child element order inside both worksheets so Excel opens cleanly
+    const assertOrder = (xml: string, tags: string[]) => {
+      let prev = -1;
+      for (const t of tags) {
+        const idx = xml.indexOf(t);
+        expect(idx).toBeGreaterThan(prev);
+        prev = idx;
+      }
+    };
+    assertOrder(orgXml, ['<sheetViews>', '<sheetFormatPr', '<cols>', '<sheetData>', '<autoFilter', '<mergeCells', '<dataValidations']);
+    assertOrder(tubesXml, ['<sheetViews>', '<sheetFormatPr', '<cols>', '<sheetData>', '<autoFilter', '<dataValidations']);
+    expect(tubesXml).toContain('Organization!$A$9:$A$500');
+    expect(orgXml).toContain('E9:E500');
+
+    const sheets = parseXlsx(bytes, 'Assaycraft_Freezer_Template.xlsx');
+    expect(sheets.map((s) => s.name)).toEqual(['Organization', 'Tubes', 'Instructions']);
+    expect(sheets[1].grid[0].slice(0, TEMPLATE_TUBE_COLUMNS.length)).toEqual([...TEMPLATE_TUBE_COLUMNS]);
+  });
+
+  it('imports the starter template end-to-end into a 3D freezer, mixed box sizes, and 3 typed stock collections', async () => {
+    const v = new MemVault();
+    await openNotebook(v, { seed: false });
+
+    const sheets = parseXlsx(buildFreezerTemplateXlsx(), 'Assaycraft_Freezer_Template.xlsx');
+    const drafts = analyzeWorkbookSheets(sheets, undefined, getState().docs);
+
+    const orgDraft = drafts.find((d) => d.sheetName === 'Organization')!;
+    const instDraft = drafts.find((d) => d.sheetName === 'Instructions')!;
+    const pEntr = drafts.find((d) => d.collectionTitle === 'E. coli pENTR')!;
+    const pDest = drafts.find((d) => d.collectionTitle === 'E. coli pDEST')!;
+    const agro = drafts.find((d) => d.collectionTitle === 'Agro GV3101')!;
+
+    expect(orgDraft.mode).toBe('box-table');
+    expect(instDraft.mode).toBe('skip');
+    expect(pEntr.stockTypeId).toBe('glycerol');
+    expect(pDest.stockTypeId).toBe('plasmid');
+    expect(agro.stockTypeId).toBe('glycerol');
+    // Blank Name row EE-0002 synthesizes from Promoter · Gene · Tag
+    expect(pEntr.parsedStocks.rows.find((r) => r.id === 'EE-0002')?.name).toBe('pUBQ10 · BAK1 · 3xHA');
+
+    const summary = await executeFreezerImport({ drafts, freezerSpace: '' });
+    expect(summary.freezersCreated).toBe(1);
+    expect(summary.boxesCreated).toBe(3);
+    expect(summary.collectionsCreated).toBe(3);
+    expect(summary.stocksImported).toBe(4);
+    expect(summary.tubesPlaced).toBe(4);
+    expect(summary.tubesSkipped).toBe(0);
+    expect(summary.firstFreezerId).toBeTruthy();
+
+    const freezers = await loadFreezers('');
+    expect(freezers.freezers).toHaveLength(1);
+    const fz = freezers.freezers[0];
+    expect(summary.firstFreezerId).toBe(fz.id);
+    expect(fz.name).toBe('−80 °C Freezer 1');
+    expect(racksOfFreezer(fz)).toBe(5);
+    expect(fz.shelves).toBe(5);
+    expect(boxesPerDrawerOf(fz)).toBe(4);
+
+    const entrBox = freezers.boxes.find((b) => b.name === 'E. coli pENTR Box 1')!;
+    const destBox = freezers.boxes.find((b) => b.name === 'E. coli pDEST Box 1')!;
+    const agroBox = freezers.boxes.find((b) => b.name === 'Agro GV3101 Box 1')!;
+    expect([entrBox.rows, entrBox.cols]).toEqual([9, 9]);
+    expect([destBox.rows, destBox.cols]).toEqual([10, 10]);
+    expect(destBox.depth).toBe(2);
+    expect(rackOf(agroBox)).toBe(2);
+    expect(entrBox.slots.A1.id).toBe('EE-0001');
+    expect(entrBox.slots.A2.id).toBe('EE-0002');
+    expect(destBox.slots.A1.id).toBe('ED-0001');
+    expect(agroBox.slots.A1.id).toBe('AG-0001');
+  });
+
+  it('matches literal Box 1 / Box 2 names 1-to-1, auto-expands J10, and round-trips through buildFreezerExportXlsx', async () => {
+    const v1 = new MemVault();
+    await openNotebook(v1, { seed: false });
+
+    const bytes = buildFreezerTemplateXlsx({
+      freezerName: 'Lab ULT',
+      temp: '−80 °C',
+      racks: 4,
+      shelves: 4,
+      boxesPerDrawer: 3,
+      boxes: [
+        { boxName: 'Box 1', rack: 1, drawer: 2, slot: 1, boxSize: '9x9' },
+        { boxName: 'Box 2', rack: 3, drawer: 4, slot: 2, boxSize: '9x9' },
+      ],
+      tubes: [
+        {
+          boxName: 'Box 1',
+          position: 'B3',
+          id: 'PL-01',
+          name: 'Control Vector',
+          collection: 'Vectors',
+          type: 'Plasmids',
+          values: { Promoter: 'pUBQ10', Gene: 'GFP', Vector: 'pGWB505', 'Bacterial Resistance': 'Spec' },
+        },
+        {
+          boxName: 'Box 2',
+          position: 'J10',
+          id: 'PL-99',
+          name: 'Deep Corner',
+          collection: 'Vectors',
+          type: 'Plasmids',
+          values: { Promoter: '35S', Gene: 'FLS2', Tag: 'GFP', Vector: 'pCAMBIA', 'Bacterial Resistance': 'Kan' },
+        },
+      ],
+      starterExamples: false,
+    });
+
+    const drafts1 = analyzeWorkbookSheets(parseXlsx(bytes, 'custom.xlsx'), undefined, getState().docs);
+    const sum1 = await executeFreezerImport({ drafts: drafts1, freezerSpace: '' });
+    expect(sum1.freezersCreated).toBe(1);
+    expect(sum1.boxesCreated).toBe(2);
+    expect(sum1.tubesPlaced).toBe(2);
+    expect(sum1.tubesSkipped).toBe(0);
+
+    const loaded1 = await loadFreezers('');
+    const box1 = loaded1.boxes.find((b) => b.name === 'Box 1')!;
+    const box2 = loaded1.boxes.find((b) => b.name === 'Box 2')!;
+    expect([rackOf(box1), box1.shelf, box1.depth, box1.rows, box1.cols]).toEqual([1, 2, 1, 9, 9]);
+    expect([rackOf(box2), box2.shelf, box2.depth, box2.rows, box2.cols]).toEqual([3, 4, 2, 10, 10]);
+    expect(box1.slots.B3.id).toBe('PL-01');
+    expect(box2.slots.J10.id).toBe('PL-99');
+
+    // Export back to Excel and re-import into a completely fresh vault
+    const exported = await buildFreezerExportXlsx(loaded1.freezers[0], loaded1.boxes, getState().docs);
+    await closeNotebook({ discard: true });
+    useFreezers.setState({});
+
+    const v2 = new MemVault();
+    await openNotebook(v2, { seed: false });
+    const drafts2 = analyzeWorkbookSheets(parseXlsx(exported, 'Lab_ULT_Template.xlsx'), undefined, getState().docs);
+    const sum2 = await executeFreezerImport({ drafts: drafts2, freezerSpace: '' });
+    expect(sum2.freezersCreated).toBe(1);
+    expect(sum2.boxesCreated).toBe(2);
+    expect(sum2.tubesPlaced).toBe(2);
+    expect(sum2.tubesSkipped).toBe(0);
+
+    const loaded2 = await loadFreezers('');
+    const fz2 = loaded2.freezers[0];
+    expect([fz2.name, racksOfFreezer(fz2), fz2.shelves, boxesPerDrawerOf(fz2)]).toEqual(['Lab ULT', 4, 4, 3]);
+    const reBox1 = loaded2.boxes.find((b) => b.name === 'Box 1')!;
+    const reBox2 = loaded2.boxes.find((b) => b.name === 'Box 2')!;
+    expect([reBox1.rows, reBox1.cols, rackOf(reBox1), reBox1.shelf, reBox1.depth]).toEqual([9, 9, 1, 2, 1]);
+    expect([reBox2.rows, reBox2.cols, rackOf(reBox2), reBox2.shelf, reBox2.depth]).toEqual([10, 10, 3, 4, 2]);
+    expect(reBox1.slots.B3.id).toBe('PL-01');
+    expect(reBox2.slots.J10.id).toBe('PL-99');
+
+    const colDoc = getState().docs[sum2.collectionPaths[0]];
+    expect(stockType(String(colDoc.extra.stock ?? '')).id).toBe('plasmid');
+    const colTable = parseStockTable(await v2.readText(colDoc.path));
+    const geneCol = colTable.columns.findIndex((c) => /^gene$/i.test(c));
+    const pl99Row = colTable.rows.find((r) => r[0] === 'PL-99')!;
+    expect(pl99Row[geneCol]).toBe('FLS2');
   });
 });
