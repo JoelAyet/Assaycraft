@@ -50,7 +50,14 @@ export function PdfPages({ blob, maxPages = 200 }: { blob: Blob; maxPages?: numb
         docRef.current = doc;
         const out: PageSize[] = [];
         for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) {
-          const vp = (await doc.getPage(i)).getViewport({ scale: 1 });
+          if (cancelled) break;
+          const page = await doc.getPage(i);
+          if (cancelled) {
+            page.cleanup();
+            break;
+          }
+          const vp = page.getViewport({ scale: 1 });
+          page.cleanup();
           out.push({ w: vp.width, h: vp.height });
         }
         if (!cancelled) setSizes(out);
@@ -63,6 +70,7 @@ export function PdfPages({ blob, maxPages = 200 }: { blob: Blob; maxPages?: numb
       cancelled = true;
       q.wanted.clear();
       q.done.clear();
+      queue.current = { wanted: new Set(), busy: false, done: new Set() };
       void docRef.current?.loadingTask.destroy();
       docRef.current = null;
       for (const u of urls.current.splice(0)) URL.revokeObjectURL(u);
@@ -75,36 +83,46 @@ export function PdfPages({ blob, maxPages = 200 }: { blob: Blob; maxPages?: numb
   useEffect(() => {
     const root = box.current;
     if (!sizes || !root) return;
+    let disposed = false;
+    const doc = docRef.current;
     const q = queue.current;
     const pump = async () => {
       if (q.busy) return;
       q.busy = true;
-      while (q.wanted.size && docRef.current) {
+      while (!disposed && q.wanted.size && doc && docRef.current === doc) {
         const n = Math.min(...q.wanted);
         q.wanted.delete(n);
         if (q.done.has(n)) continue;
         q.done.add(n);
+        let page: Awaited<ReturnType<NonNullable<typeof docRef.current>['getPage']>> | null = null;
         try {
-          const page = await docRef.current.getPage(n);
+          page = await doc.getPage(n);
+          if (disposed || docRef.current !== doc) break;
           const width = Math.max(320, root.clientWidth) * Math.min(2, window.devicePixelRatio || 1);
           const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
           const canvas = document.createElement('canvas');
           canvas.width = Math.ceil(viewport.width);
           canvas.height = Math.ceil(viewport.height);
-          const ctx = canvas.getContext('2d')!;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) continue;
           ctx.fillStyle = '#fff';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-          page.cleanup();
+          if (disposed || docRef.current !== doc) {
+            canvas.width = canvas.height = 0;
+            break;
+          }
           const img = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.86));
           canvas.width = canvas.height = 0;
-          if (img && docRef.current) {
+          if (img && !disposed && docRef.current === doc) {
             const url = URL.createObjectURL(img);
             urls.current.push(url);
             setImages((cur) => ({ ...cur, [n]: url }));
           }
         } catch {
           // A page that fails to render stays blank.
+        } finally {
+          page?.cleanup();
         }
       }
       q.busy = false;
@@ -117,7 +135,10 @@ export function PdfPages({ blob, maxPages = 200 }: { blob: Blob; maxPages?: numb
       { root: root.closest('.gc-source-body, .gc-pdf') ?? null, rootMargin: '600px 0px' },
     );
     root.querySelectorAll('[data-page]').forEach((el) => io.observe(el));
-    return () => io.disconnect();
+    return () => {
+      disposed = true;
+      io.disconnect();
+    };
   }, [sizes]);
 
   if (error) return <p className="gc-pdf-error">This PDF could not be displayed: {error}</p>;

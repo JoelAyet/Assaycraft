@@ -274,8 +274,7 @@ export function normalizeResult(raw: unknown): ResultData {
           if (condSrc) {
             for (const [k, v] of Object.entries(condSrc)) {
               const ks = k.trim();
-              const vs = String(v ?? '').trim();
-              if (ks && vs) conditions[ks] = vs;
+              if (ks && v !== undefined && v !== null) conditions[ks] = String(v).trim();
             }
           }
           return {

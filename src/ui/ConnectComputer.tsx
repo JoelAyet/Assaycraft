@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ClipboardPaste, Laptop, ScanLine } from 'lucide-react';
-import { openNotebook } from '../notebook/actions';
-import { toast } from '../notebook/store';
+import { closeNotebook, openNotebook } from '../notebook/actions';
+import { toast, useNotebook } from '../notebook/store';
 import { linkToComputer, parsePairCode, syncSupported, type LinkProgress } from '../sync/manager';
 import { QrScanner } from '../sync/qr';
 import { IOS_KEEP_NOTE, iosBrowserTab } from '../sync/device';
@@ -64,6 +64,7 @@ function ConnectComputer({ close, initial, paste }: { close: () => void; initial
     if (!secret) return;
     setProblem('');
     const h = linkToComputer(secret, setStatus, async (vault) => {
+      if (useNotebook.getState().vault) await closeNotebook();
       await openNotebook(vault, { seed: false });
       closeRef.current();
       toast(`“${vault.name}” is on this device and stays in sync with the computer while both are open.`, 'success');

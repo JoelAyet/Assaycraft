@@ -15,9 +15,9 @@ export function isSequenceFile(name: string): boolean {
 
 /** Parse a sequence file (SnapGene, GenBank or FASTA). Returns null when it cannot be read. */
 export async function readSequence(blob: Blob, fileName: string): Promise<SeqRecord | null> {
-  const buf = await blob.arrayBuffer();
   const base = stem(fileName);
   try {
+    const buf = await blob.arrayBuffer();
     if (isSnapGene(buf)) return parseSnapGene(buf, base);
     const text = new TextDecoder().decode(buf);
     const head = text.trimStart();

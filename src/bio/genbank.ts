@@ -17,9 +17,18 @@ export function parseLocation(spec: string): Loc | null {
       }
       const parts = splitTopLevel(fn[2]).map((p) => walk(p, strand));
       if (parts.some((p) => !p)) return null;
-      const segments = (parts as Loc[]).flatMap((p) => p.segments);
-      const strands = new Set((parts as Loc[]).map((p) => p.strand));
-      return { segments, strand: strands.size === 1 ? (parts as Loc[])[0].strand : strand };
+      const list = parts as Loc[];
+      if (
+        strand === 1 &&
+        list.length > 1 &&
+        list.every((p) => p.strand === -1) &&
+        list[0].segments[0]?.start > list[list.length - 1].segments[0]?.start
+      ) {
+        list.reverse();
+      }
+      const segments = list.flatMap((p) => p.segments);
+      const strands = new Set(list.map((p) => p.strand));
+      return { segments, strand: strands.size === 1 ? list[0].strand : strand };
     }
     if (expr.includes(':')) return null; // remote reference
     const range = /^<?(\d+)(?:\.\.>?(\d+)|\^(\d+))?>?$/.exec(expr);
@@ -79,7 +88,7 @@ export function parseGenBank(text: string, fallbackName = 'sequence'): SeqRecord
         strand: directional ? loc.strand : 0,
         color: colorQ ? (colorQ.startsWith('#') ? colorQ : `#${colorQ}`) : undefined,
         segments: loc.segments,
-        ...featureBounds(loc.segments, circular),
+        ...featureBounds(loc.segments, circular, loc.strand),
         note: q.get('note'),
       });
     }

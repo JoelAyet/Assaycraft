@@ -6,7 +6,7 @@
 import type { JSONContent } from '@tiptap/core';
 import { strFromU8, strToU8, zipSync, unzipSync } from 'fflate';
 import type { Vault } from '../fs/types';
-import { copyDir, copyFile, moveDir, moveFile, uniquePath, walk } from '../fs/ops';
+import { copyFile, moveDir, moveFile, releasePath, uniquePath, walk } from '../fs/ops';
 import {
   basename,
   dirname,
@@ -25,10 +25,6 @@ import {
 } from '../lib/path';
 import { localDate, localIso, timeOfDay } from '../lib/dates';
 import { moveReminder, setReminderDone } from '../reminders/model';
-
-import { docSchema } from '../editor/schema';
-import { parseMarkdown } from '../markdown/parse';
-import { serializeMarkdown, sheetToMarkdown } from '../markdown/serialize';
 import {
   builtinValues,
   collectVariables,
@@ -40,9 +36,12 @@ import {
   resetFlows,
   type IncludeResolver,
 } from '../templates/engine';
+
 import { joinFrontMatter, splitFrontMatter } from './frontmatter';
 import {
   DEFAULT_ENTRY_STATUSES,
+  EXAMPLE_FOLDER,
+  EXAMPLE_STOCK_NOTE,
   LAYOUT,
   backlinksOf,
   boardCards,
@@ -59,16 +58,15 @@ import {
   type Revision,
   type StatusOption,
 } from './model';
-import { defaultConfig, getState, hashToRoute, navigate, setState, toast, type SaveState } from './store';
-import { FIGURE_SRC } from '../pdf/layout';
+import { defaultConfig, getState, hashToRoute, navigate, openPeek, setState, toast, type SaveState } from './store';
+import { FIGURE_SRC } from '../pdf/types';
 import type { ConvertedPdf } from '../pdf/convert';
 import { bodyFacts } from './text';
 import { replaceFlowStep, setFlowStepDate } from '../flow/model';
-import { EXAMPLE_FOLDER, EXAMPLE_STOCK_NOTE, seedNotebook } from './seed';
 import { columnRoles, parseStockTable, stockType, writeStockTable, type StockTable } from '../stocks/model';
 import { citationKey, refExtra, refFromMeta, type RefInfo } from '../literature/model';
 import { TRASH_DIR, TRASH_INDEX, listTrash, parseTrashIndex, serializeTrashIndex, type TrashItem, type TrashRecord } from './trash';
-import { HISTORY_DIR, historyPathFor, moveHistory, readHistory, recordVersion, versionTexts } from '../history/store';
+import { flushHistory, HISTORY_DIR, historyPathFor, moveHistory, readHistory, recordVersion, versionTexts } from '../history/store';
 import { fingerprint } from '../sync/crypto';
 import { noteResolved, useResolvedPages } from '../sync/resolved';
 import { ACTIVITY_FILE, flushActivity, forgetEdit, importActivity, loadActivity, recordEdit, reloadActivity } from './activity';
@@ -76,6 +74,7 @@ import { loadMetaCache, saveMetaCache } from './cache';
 import { SyncableVault } from '../sync/vault';
 import { setSyncHooks, startSync, stopSync } from '../sync/manager';
 import { startFeed, stopFeed } from '../calendar/feed';
+import { clearExternalCalendars } from '../calendar/external';
 
 // ───────────────────────────── helpers ─────────────────────────────
 
@@ -218,6 +217,7 @@ export async function scanVault(v: Vault, prev: Record<string, DocMeta>): Promis
   };
   await Promise.all(Array.from({ length: Math.min(16, Math.max(1, files.length)) }, worker));
   folders.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
+  for (const p of Object.keys(docs)) renamedTo.delete(p);
   return { docs, folders };
 }
 
@@ -312,7 +312,10 @@ export async function openNotebook(opened: Vault, opts: { seed?: boolean; gen?: 
         LAYOUT.literature,
       ])
         await v.mkdir(d);
-      if (opts.seed !== false) await seedNotebook(v, config);
+      if (opts.seed !== false) {
+        const { seedNotebook } = await import('./seed');
+        await seedNotebook(v, config);
+      }
       if (aborted()) return false;
     }
     const loadLegacyAndActivity = async () => {
@@ -381,6 +384,7 @@ export async function closeNotebook(opts: { discard?: boolean } = {}) {
   resolvedNow.length = 0;
   stopSync();
   stopFeed();
+  clearExternalCalendars();
   useResolvedPages.setState({ list: [] });
   await loadActivity(null);
   getState().vault?.close?.();
@@ -420,16 +424,19 @@ export function rescan(): Promise<void> {
       const before = getState().docs;
       const { docs, folders } = await scanVault(v, before);
       await reloadActivity(v);
-      // Keep metadata of docs whose changes are not on disk yet, waiting or failed (the store is
-      // ahead of the disk; the file says what it said before them).
-      for (const p of new Set([...pending.keys(), ...failedWrites, ...metaDirty.keys()])) if (before[p]) docs[p] = before[p];
+      if (getState().vault !== v) return;
+      const latest = getState().docs;
+      // Keep metadata of docs created during the scan or whose changes are not on disk yet, waiting or failed
+      // (the store is ahead of the disk; the file says what it said before them).
+      for (const p of Object.keys(latest)) if (!before[p] && !docs[p]) docs[p] = latest[p];
+      for (const p of new Set([...pending.keys(), ...chains.keys(), ...failedWrites, ...metaDirty.keys()])) if (latest[p]) docs[p] = latest[p];
       setState({ docs, folders });
       persistMetaCache(v, docs);
       await loadTrash();
       for (const [path, listener] of externalListeners) {
         const now = docs[path];
         const known = lastWritten.get(path);
-        if (now && known !== undefined && now.mtime !== known && !pending.has(path)) {
+        if (now && known !== undefined && now.mtime !== known && !pending.has(path) && !chains.has(path)) {
           lastWritten.set(path, now.mtime);
           listener();
         }
@@ -715,6 +722,7 @@ export async function flushAllWrites(): Promise<boolean> {
   await Promise.all([...new Set([...pending.keys(), ...failedWrites])].map(flushWrite));
   await Promise.all([...chains.values()].map((p) => p.catch(() => undefined)));
   await flushActivity();
+  await flushHistory();
   return failedWrites.size === 0;
 }
 
@@ -861,10 +869,16 @@ export function touchDoc(stalePath: string) {
 
 /** Create a new doc file from metadata + body. */
 async function createDoc(path: string, meta: Omit<DocMeta, 'path' | 'mtime' | 'text'>, body: string): Promise<string> {
+  renamedTo.delete(path);
   const full: DocMeta = { ...meta, path, mtime: 0, ...bodyFacts(body, meta.kind) };
   setState((s) => ({ docs: { ...s.docs, [path]: full } }));
   markMetaDirty(path);
-  await writeNow(path, body);
+  try {
+    await writeNow(path, body);
+  } finally {
+    const v = getState().vault;
+    if (v) releasePath(v, path);
+  }
   return path;
 }
 
@@ -938,12 +952,25 @@ function rekeyAttachmentLinks(body: string, fromKey: string, toKey: string): str
 
 // ───────────────────────────── templates ─────────────────────────────
 
+let mdToolsP: Promise<{
+  parseJson: (md: string) => JSONContent;
+  toMarkdown: (json: JSONContent) => string;
+}> | null = null;
+function loadMarkdownTools() {
+  return (mdToolsP ??= Promise.all([import('../markdown/parse'), import('../markdown/serialize'), import('../editor/schema')]).then(
+    ([{ parseMarkdown }, { serializeMarkdown }, { docSchema }]) => ({
+      parseJson: (md: string) => parseMarkdown(md).toJSON() as JSONContent,
+      toMarkdown: (json: JSONContent) => serializeMarkdown(docSchema().nodeFromJSON(json)),
+    }),
+  ));
+}
+
 export const resolveInclude: IncludeResolver = async (ref, name) => {
   const all = Object.values(getState().docs).filter((d) => d.kind === 'subtemplate' || d.kind === 'template');
   const t = all.find((d) => d.id && d.id === ref) ?? all.find((d) => d.title.toLowerCase() === name.toLowerCase());
   if (!t) return null;
-  const { body } = await readDoc(t.path);
-  return { id: t.id || t.path, title: t.title, folder: dirname(t.path), json: parseMarkdown(body).toJSON() as JSONContent };
+  const [{ body }, { parseJson }] = await Promise.all([readDoc(t.path), loadMarkdownTools()]);
+  return { id: t.id || t.path, title: t.title, folder: dirname(t.path), json: parseJson(body) };
 };
 
 /**
@@ -956,8 +983,8 @@ export async function materializeTemplate(
   values: Record<string, string> | null,
   target: { folder: string; id: string; title: string; attachmentKey?: string },
 ): Promise<JSONContent> {
-  const { body } = await readDoc(templatePath);
-  const parsed = parseMarkdown(body).toJSON() as JSONContent;
+  const [{ body }, { parseJson }] = await Promise.all([readDoc(templatePath), loadMarkdownTools()]);
+  const parsed = parseJson(body);
   const expanded = await expandIncludes(parsed, dirname(templatePath), resolveInclude, [getState().docs[templatePath]?.id ?? templatePath]);
   let filled = expanded;
   if (values) {
@@ -985,10 +1012,8 @@ export async function materializeTemplate(
  * and problems found in it.
  */
 export async function templateVariables(templatePath: string) {
-  const { body, meta } = await readDoc(templatePath);
-  const expanded = await expandIncludes(parseMarkdown(body).toJSON() as JSONContent, dirname(templatePath), resolveInclude, [
-    meta.id || templatePath,
-  ]);
+  const [{ body, meta }, { parseJson }] = await Promise.all([readDoc(templatePath), loadMarkdownTools()]);
+  const expanded = await expandIncludes(parseJson(body), dirname(templatePath), resolveInclude, [meta.id || templatePath]);
   const pattern = typeof meta.extra.entryTitle === 'string' ? meta.extra.entryTitle : '';
   const kind = meta.kind === 'subtemplate' ? 'subtemplate' : 'template';
   return {
@@ -1012,8 +1037,6 @@ export async function relocateContent(json: JSONContent, sourceFolder: string, t
   }
   return out;
 }
-
-const toMarkdown = (json: JSONContent) => serializeMarkdown(docSchema().nodeFromJSON(json));
 
 // ───────────────────────────── create ─────────────────────────────
 
@@ -1064,7 +1087,10 @@ export async function createEntry(opts: NewEntryOptions = {}): Promise<string> {
     if (opts.deferTemplate) {
       deferredTemplate = t?.id || opts.templatePath;
     } else {
-      const json = await materializeTemplate(opts.templatePath, opts.values ?? {}, { folder, id, title, attachmentKey });
+      const [json, { toMarkdown }] = await Promise.all([
+        materializeTemplate(opts.templatePath, opts.values ?? {}, { folder, id, title, attachmentKey }),
+        loadMarkdownTools(),
+      ]);
       const tplMd = toMarkdown(json);
       body = body.trim() ? `${tplMd.replace(/\s*$/, '')}\n\n${body.trim()}\n` : tplMd;
     }
@@ -1073,7 +1099,10 @@ export async function createEntry(opts: NewEntryOptions = {}): Promise<string> {
     if (!pid) continue;
     if (!protocols.includes(pid)) protocols = [...protocols, pid];
     const p = opts.copyProtocolSteps ? findProtocol(pid) : undefined;
-    if (p) body = (body ? body.replace(/\s*$/, '\n\n') : '') + toMarkdown(await protocolCopy(p.path, { folder, id: attachmentKey }));
+    if (p) {
+      const [copyJson, { toMarkdown }] = await Promise.all([protocolCopy(p.path, { folder, id: attachmentKey }), loadMarkdownTools()]);
+      body = (body ? body.replace(/\s*$/, '\n\n') : '') + toMarkdown(copyJson);
+    }
   }
   const now = localIso();
   const date = opts.date ?? localDate();
@@ -1129,20 +1158,24 @@ export async function fillPlannedTemplate(stalePath: string, opts: { values?: Re
   const attachmentKey = cur.id || stem(path);
   let nextBody = existingBody;
   if (cur.extra?.deferredTemplate && tpl) {
-    const json = await materializeTemplate(tpl.path, opts.values ?? {}, {
-      folder: dirname(path),
-      id: cur.id,
-      title: nextTitle,
-      attachmentKey,
-    });
+    const [json, { toMarkdown }] = await Promise.all([
+      materializeTemplate(tpl.path, opts.values ?? {}, {
+        folder: dirname(path),
+        id: cur.id,
+        title: nextTitle,
+        attachmentKey,
+      }),
+      loadMarkdownTools(),
+    ]);
     const tplMd = toMarkdown(json);
     nextBody = existingBody.trim() ? `${tplMd.replace(/\s*$/, '')}\n\n## Planning notes\n\n${existingBody.trim()}\n` : tplMd;
   } else if (existingBody.includes('{{')) {
+    const { parseJson, toMarkdown } = await loadMarkdownTools();
     const allVars = {
       ...builtinValues({ id: cur.id, title: nextTitle, author: config.author, project: projectOf(path) }),
       ...(opts.values ?? {}),
     };
-    nextBody = toMarkdown(fillVariables(parseMarkdown(existingBody).toJSON() as JSONContent, allVars));
+    nextBody = toMarkdown(fillVariables(parseJson(existingBody), allVars));
   } else if (!tpl) {
     return path;
   }
@@ -1262,8 +1295,9 @@ export async function startEntry(
     }
     const { body } = await readDoc(path);
     if (body.includes('{{')) {
+      const { parseJson, toMarkdown } = await loadMarkdownTools();
       const filled = toMarkdown(
-        fillVariables(parseMarkdown(body).toJSON() as JSONContent, {
+        fillVariables(parseJson(body), {
           ...builtinValues({ id: cur.id, title: nextTitle, author: config.author, project: projectOf(path) }),
           ...(opts.values ?? {}),
         }),
@@ -1293,20 +1327,24 @@ export async function startEntry(
     const tpl = findEntryTemplate(cur);
     let nextBody = rekeyAttachmentLinks(existingBody, oldStem, id);
     if (cur.extra?.deferredTemplate && tpl) {
-      const json = await materializeTemplate(tpl.path, opts.values ?? {}, {
-        folder,
-        id,
-        title: nextTitle,
-        attachmentKey: id,
-      });
+      const [json, { toMarkdown }] = await Promise.all([
+        materializeTemplate(tpl.path, opts.values ?? {}, {
+          folder,
+          id,
+          title: nextTitle,
+          attachmentKey: id,
+        }),
+        loadMarkdownTools(),
+      ]);
       const tplMd = toMarkdown(json);
       nextBody = nextBody.trim() ? `${tplMd.replace(/\s*$/, '')}\n\n## Planning notes\n\n${nextBody.trim()}\n` : tplMd;
     } else if (nextBody.includes('{{')) {
+      const { parseJson, toMarkdown } = await loadMarkdownTools();
       const allVars = {
         ...builtinValues({ id, title: nextTitle, author: config.author, project: projectOf(path) }),
         ...(opts.values ?? {}),
       };
-      nextBody = toMarkdown(fillVariables(parseMarkdown(nextBody).toJSON() as JSONContent, allVars));
+      nextBody = toMarkdown(fillVariables(parseJson(nextBody), allVars));
     }
     const oldAtt = join(folder, LAYOUT.attachments, oldStem);
     const newAtt = join(folder, LAYOUT.attachments, id);
@@ -1358,13 +1396,13 @@ export async function startEntry(
 /** Copy an entry or a protocol (with its files) under a new id. */
 export async function duplicateDoc(path: string): Promise<string> {
   await flushWrite(path);
-  const { meta, body } = await readDoc(path);
+  const [{ meta, body }, { parseJson, toMarkdown }] = await Promise.all([readDoc(path), loadMarkdownTools()]);
   const v = vault();
   const { config } = getState();
   const folder = dirname(path);
   const isProtocol = meta.kind === 'protocol';
   const id = isProtocol ? nextId(config.protocolPrefix || 'P-', 4) : nextId(config.idPrefix, config.idDigits);
-  const json = await relocateContent(parseMarkdown(body).toJSON() as JSONContent, folder, { folder, id });
+  const json = await relocateContent(parseJson(body), folder, { folder, id });
   const title = `${meta.title} (copy)`;
   const now = localIso();
   const newPath = await uniquePath(v, folder, fileNameFor({ kind: meta.kind, id, title }));
@@ -1393,13 +1431,13 @@ export async function duplicateDoc(path: string): Promise<string> {
  */
 export async function repeatEntry(path: string): Promise<string> {
   await flushWrite(path);
-  const { meta, body } = await readDoc(path);
+  const [{ meta, body }, { parseJson, toMarkdown }] = await Promise.all([readDoc(path), loadMarkdownTools()]);
   const v = vault();
   const folder = dirname(path);
   const id = '';
   const title = /\(repeat\)$/.test(meta.title) ? meta.title : `${meta.title} (repeat)`;
   const newPath = await uniquePath(v, folder, fileNameFor({ kind: 'entry', id, title }));
-  const relocated = await relocateContent(parseMarkdown(body).toJSON() as JSONContent, folder, { folder, id: stem(newPath) });
+  const relocated = await relocateContent(parseJson(body), folder, { folder, id: stem(newPath) });
   const name = [meta.id, meta.title].filter(Boolean).join(' ');
   const intro: JSONContent = {
     type: 'paragraph',
@@ -1473,7 +1511,10 @@ export async function createTemplate(opts: {
   const id = uniqueTemplateId(title);
   const folder = opts.kind === 'template' ? LAYOUT.templates : LAYOUT.subtemplates;
   let body = '';
-  if (opts.content) body = toMarkdown(opts.sourceFolder ? await relocateContent(opts.content, opts.sourceFolder, { folder, id }) : opts.content);
+  if (opts.content) {
+    const { toMarkdown } = await loadMarkdownTools();
+    body = toMarkdown(opts.sourceFolder ? await relocateContent(opts.content, opts.sourceFolder, { folder, id }) : opts.content);
+  }
   const now = localIso();
   const path = await uniquePath(v, folder, fileNameFor({ kind: opts.kind, id, title }));
   await createDoc(
@@ -1498,11 +1539,11 @@ export async function createTemplate(opts: {
 
 export async function saveEntryAsTemplate(path: string, kind: 'template' | 'subtemplate' = 'template') {
   await flushWrite(path);
-  const { meta, body } = await readDoc(path);
+  const [{ meta, body }, { parseJson }] = await Promise.all([readDoc(path), loadMarkdownTools()]);
   return createTemplate({
     kind,
     title: meta.title,
-    content: parseMarkdown(body).toJSON() as JSONContent,
+    content: parseJson(body),
     sourceFolder: dirname(path),
   });
 }
@@ -1518,13 +1559,10 @@ export function protocolOutline(): string {
     '',
     '## Materials',
     '',
-    sheetToMarkdown({
-      rows: [
-        ['Reagent or equipment', 'Amount', 'Supplier · cat. no.', 'Notes'],
-        ['', '', '', ''],
-        ['', '', '', ''],
-      ],
-    }).trim(),
+    '| Reagent or equipment | Amount | Supplier · cat. no. | Notes |',
+    '| --- | --- | --- | --- |',
+    '|   |   |   |   |',
+    '|   |   |   |   |',
     '',
     '## Procedure',
     '',
@@ -1563,8 +1601,10 @@ export async function createProtocol(opts: {
   const title = opts.title.trim() || 'Untitled protocol';
   const folder = LAYOUT.protocols;
   let body = '';
-  if (opts.content) body = toMarkdown(opts.sourceFolder ? await relocateContent(opts.content, opts.sourceFolder, { folder, id }) : opts.content);
-  else if (opts.outline !== false) body = protocolOutline();
+  if (opts.content) {
+    const { toMarkdown } = await loadMarkdownTools();
+    body = toMarkdown(opts.sourceFolder ? await relocateContent(opts.content, opts.sourceFolder, { folder, id }) : opts.content);
+  } else if (opts.outline !== false) body = protocolOutline();
   const now = localIso();
   const path = await uniquePath(v, folder, fileNameFor({ kind: 'protocol', id, title }));
   await createDoc(
@@ -1678,8 +1718,8 @@ function mapImages(node: JSONContent, map: (src: string) => string | undefined):
 
 export async function saveAsProtocol(path: string): Promise<string> {
   await flushWrite(path);
-  const { meta, body } = await readDoc(path);
-  return createProtocol({ title: meta.title, tags: meta.tags, content: parseMarkdown(body).toJSON() as JSONContent, sourceFolder: dirname(path) });
+  const [{ meta, body }, { parseJson }] = await Promise.all([readDoc(path), loadMarkdownTools()]);
+  return createProtocol({ title: meta.title, tags: meta.tags, content: parseJson(body), sourceFolder: dirname(path) });
 }
 
 /**
@@ -1687,8 +1727,8 @@ export async function saveAsProtocol(path: string): Promise<string> {
  * then a copy of its content. Its files are copied into the target's attachments.
  */
 export async function protocolCopy(protocolPath: string, target: { folder: string; id: string }): Promise<JSONContent> {
-  const { meta, body } = await readDoc(protocolPath);
-  const json = await relocateContent(parseMarkdown(body).toJSON() as JSONContent, dirname(protocolPath), target);
+  const [{ meta, body }, { parseJson }] = await Promise.all([readDoc(protocolPath), loadMarkdownTools()]);
+  const json = await relocateContent(parseJson(body), dirname(protocolPath), target);
   const demote = (n: JSONContent): JSONContent =>
     n.type === 'heading' ? { ...n, attrs: { ...n.attrs, level: Math.min(6, Number(n.attrs?.level ?? 2) + 1) } } : n;
   const heading: JSONContent = {
@@ -1848,7 +1888,7 @@ export async function createCard(boardFolder: string, opts: NewCardOptions = {})
   );
   reserved.delete(id);
   if (opts.open && !opts.title?.trim()) blankDrafts.set(path, draftPrint(getState().docs[path]));
-  if (opts.open) setState({ peek: path });
+  if (opts.open) openPeek(path);
   return path;
 }
 
@@ -2006,8 +2046,12 @@ function replaceDocPath(from: string, to: string) {
 /** Old path → new path, so callers holding a stale path still find the doc after a rename. */
 const renamedTo = new Map<string, string>();
 export function currentPath(path: string): string {
+  if (getState().docs[path]) return path;
   let p = path;
-  for (let i = 0; i < 50 && renamedTo.has(p); i++) p = renamedTo.get(p)!;
+  for (let i = 0; i < 50 && renamedTo.has(p); i++) {
+    p = renamedTo.get(p)!;
+    if (getState().docs[p]) break;
+  }
   return p;
 }
 
@@ -2057,21 +2101,32 @@ export function syncFileName(path: string): Promise<string> {
   return next;
 }
 
-export async function moveDoc(path: string, folder: string): Promise<string> {
+export async function moveDoc(stalePath: string, folder: string): Promise<string> {
+  const path = currentPath(stalePath);
   const meta = getState().docs[path];
   if (!meta || dirname(path) === folder) return path;
-  await flushWrite(path);
+  if (!(await flushWrite(path))) return path;
   const v = vault();
   const target = await uniquePath(v, folder, basename(path));
   await serialized(path, () => moveFile(v, path, target));
   const att = attachmentsDir(path, meta.id);
   const sharedAtt = Object.values(getState().docs).some((d) => d.path !== path && attachmentsDir(d.path, d.id) === att);
-  if (await v.exists(att)) {
+  const hadAtt = await v.exists(att);
+  if (hadAtt) {
     const dest = attachmentsDir(target, meta.id);
-    if (sharedAtt) await copyDir(v, att, dest);
-    else await moveDir(v, att, dest);
+    if (sharedAtt) {
+      await mergeAttachments(v, att, dest);
+    } else if (await v.exists(dest)) {
+      await mergeAttachments(v, att, dest);
+      await v.remove(att);
+    } else {
+      await moveDir(v, att, dest);
+    }
   }
   replaceDocPath(path, target);
+  if (hadAtt && !meta.id && stem(path) !== stem(target)) {
+    await rewriteBody(target, (b) => rekeyAttachmentLinks(b, stem(path), stem(target)), 'The page disappeared').catch(() => undefined);
+  }
   toast(`Moved to ${folder.split('/').slice(1).join(' / ') || 'Projects'}`, 'success');
   return target;
 }
@@ -2302,17 +2357,29 @@ export async function restoreFromTrash(item: TrashItem, opts: { quiet?: boolean 
   }
   const target = await freePath(v, item.from, item.kind === 'folder');
   await v.mkdir(dirname(target));
-  if (item.kind === 'folder') await moveDir(v, src, target);
-  else {
+  if (item.kind === 'folder') {
+    for (const k of [...renamedTo.keys()]) if (k === target || isInside(k, target)) renamedTo.delete(k);
+    await moveDir(v, src, target);
+  } else {
+    renamedTo.delete(target);
     await moveFile(v, src, target);
     if (item.attachments && (await v.exists(join(TRASH_DIR, item.attachments.name)))) {
+      const trashAtt = join(TRASH_DIR, item.attachments.name);
       // Back where it was, unless the page had to take a new name (then beside it, under that name).
       const att = target === item.from ? item.attachments.from : attachmentsDir(target, item.id ?? '');
-      await moveDir(v, join(TRASH_DIR, item.attachments.name), att);
+      if (await v.exists(att)) {
+        await mergeAttachments(v, trashAtt, att);
+        await v.remove(trashAtt);
+      } else {
+        await moveDir(v, trashAtt, att);
+      }
     }
   }
   await updateTrashIndex((items) => items.filter((r) => r.name !== item.name));
   await rescan();
+  if (item.kind === 'doc' && !item.id && stem(item.from) !== stem(target)) {
+    await rewriteBody(target, (b) => rekeyAttachmentLinks(b, stem(item.from), stem(target)), 'The page disappeared').catch(() => undefined);
+  }
   if (!opts.quiet) {
     const where = dirname(target).split('/').join(' / ') || 'the notebook';
     const open =
@@ -2329,13 +2396,34 @@ export async function restoreFromTrash(item: TrashItem, opts: { quiet?: boolean 
 /** Delete a trashed page or folder for good (with its attachments and version history). */
 export async function deleteFromTrash(item: TrashItem): Promise<void> {
   const v = vault();
-  await v.remove(join(TRASH_DIR, item.name));
+  const trashedPath = join(TRASH_DIR, item.name);
+  const histCandidates: string[] = [];
+  if (item.kind === 'doc') {
+    histCandidates.push(historyPathFor({ id: item.id, path: item.from }));
+  } else {
+    for (const f of await walk(v, trashedPath).catch(() => [])) {
+      if (f.kind !== 'file' || extname(f.path) !== '.md') continue;
+      const text = await v.readText(f.path).catch(() => '');
+      const { data } = text ? splitFrontMatter(text) : { data: {} as Record<string, unknown> };
+      const id = typeof data.id === 'string' && data.id.trim() ? data.id.trim() : undefined;
+      const rel = f.path.slice(trashedPath.length + 1);
+      histCandidates.push(historyPathFor({ id, path: join(item.from, rel) }));
+    }
+  }
+  await v.remove(trashedPath);
   if (item.attachments) await v.remove(join(TRASH_DIR, item.attachments.name));
-  // Its history goes too, unless a page in the notebook has the same ID.
-  if (item.kind === 'doc' && !Object.values(getState().docs).some((d) => item.id && d.id === item.id))
-    await v.remove(historyPathFor({ id: item.id, path: item.from })).catch(() => undefined);
   await updateTrashIndex((items) => items.filter((r) => r.name !== item.name));
   await loadTrash();
+  // Their histories go too, unless a live page or remaining trash item points to the same history file.
+  const liveHists = new Set(Object.values(getState().docs).map((d) => historyPathFor(d)));
+  const trashHists = new Set(
+    getState()
+      .trash.filter((t) => t.kind === 'doc')
+      .map((t) => historyPathFor({ id: t.id, path: t.from })),
+  );
+  for (const h of new Set(histCandidates)) {
+    if (!liveHists.has(h) && !trashHists.has(h)) await v.remove(h).catch(() => undefined);
+  }
 }
 
 /** Delete everything in the trash for good. */
@@ -2589,7 +2677,7 @@ async function refreshRemote(paths: string[]): Promise<void> {
     if (isConfigFile(path)) continue;
     const stat = await v.stat(path);
     if (!stat) return rescan(); // gone after all
-    if (pending.has(path) || failedWrites.has(path) || metaDirty.has(path)) continue; // the store is ahead of the disk
+    if (pending.has(path) || chains.has(path) || failedWrites.has(path) || metaDirty.has(path)) continue; // the store is ahead of the disk
     const meta = await readMeta(v, path, docs[path].kind, stat.lastModified).catch(() => null);
     if (!meta) return rescan();
     fresh[path] = meta;
@@ -2599,7 +2687,7 @@ async function refreshRemote(paths: string[]): Promise<void> {
   for (const [path, now] of Object.entries(fresh)) {
     const listener = externalListeners.get(path);
     const known = lastWritten.get(path);
-    if (listener && known !== undefined && now.mtime !== known && !pending.has(path)) {
+    if (listener && known !== undefined && now.mtime !== known && !pending.has(path) && !chains.has(path)) {
       lastWritten.set(path, now.mtime);
       listener();
     }
@@ -2856,6 +2944,7 @@ export async function trashSyncCopies(copies: SyncCopy[]): Promise<number> {
         name,
         kind: 'doc',
         from: copy,
+        ...(meta?.id ? { id: meta.id } : {}),
         title: meta?.title ?? basename(copy),
         docKind: meta?.kind,
         deleted: localIso(),
@@ -2953,9 +3042,11 @@ export async function renumberDuplicate(stalePath: string): Promise<string> {
     markMetaDirty(path);
     await runWrite(path, nextBody);
     lastBodies.set(path, nextBody);
-    quietReloads.add(path);
-    externalListeners.get(path)?.();
-    return await syncFileName(path);
+    const finalPath = await syncFileName(path);
+    quietReloads.add(finalPath);
+    externalListeners.get(finalPath)?.();
+    setTimeout(() => quietReloads.delete(finalPath), 2000);
+    return finalPath;
   } finally {
     reserved.delete(newId);
   }
@@ -2974,7 +3065,7 @@ setSyncHooks({
   beforeOverwrite: async (path, when) => {
     const meta = getState().docs[path];
     const v = getState().vault;
-    if (!v || !/\.(md|markdown|json|txt|csv|tsv)$/i.test(path)) return;
+    if (!v || !/\.(md|markdown)$/i.test(path)) return;
     if (when === 'live') return meta ? versionBeforeWrite(v, path, meta) : undefined;
     try {
       const stat = await v.stat(path);
@@ -2992,7 +3083,7 @@ setSyncHooks({
   },
   keepVersion: async (path, bytes, label) => {
     const v = getState().vault;
-    if (!v) return;
+    if (!v || !/\.(md|markdown)$/i.test(path)) return;
     const meta = getState().docs[path];
     await recordVersion(v, meta ?? { path }, new TextDecoder().decode(bytes), Date.now(), { keep: true, label });
   },
@@ -3011,7 +3102,7 @@ setSyncHooks({
             ? `“${title(p)}” was changed here and on the ${from}: the edit here was the latest and is kept; the ${from}’s is in the page’s history.`
             : `“${title(p)}” was changed here and on the ${from}: the ${from}’s edit was the latest and is kept; the one from here is in the page’s history.`,
           'info',
-          { label: 'Open', run: () => navigate({ name: 'doc', path: p }) },
+          getState().docs[p] ? { label: 'Open', run: () => navigate({ name: 'doc', path: p }) } : undefined,
           { sticky: true },
         );
       } else

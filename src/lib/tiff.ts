@@ -54,8 +54,10 @@ export async function decodeTiff(buf: ArrayBuffer, page = 0): Promise<TiffPrevie
 }
 
 /** 16- and 32-bit grey or RGB pixels, stretched from their 0.1st to 99.9th percentile; null for anything else. */
-function deepToRGBA(ifd: IFD, width: number, height: number, bits: number): Uint8ClampedArray | null {
+export function deepToRGBA(ifd: IFD, width: number, height: number, bits: number): Uint8ClampedArray | null {
   if (bits !== 16 && bits !== 32) return null;
+  const planar = tag(ifd, 't284') ?? 1;
+  if (planar !== 1) return null;
   const photometric = tag(ifd, 't262') ?? 1;
   const samples = tag(ifd, 't277') ?? 1;
   const grey = (photometric === 0 || photometric === 1) && samples === 1;
@@ -76,6 +78,7 @@ function deepToRGBA(ifd: IFD, width: number, height: number, bits: number): Uint
           ? (i: number) => view.getInt32(i * 4, le)
           : (i: number) => view.getUint32(i * 4, le);
   const count = Math.min(width * height * samples, Math.floor(ifd.data.byteLength / (bits / 8)));
+  const pixels = Math.min(width * height, Math.floor(count / samples));
   // The range to show, from a sample of the values (alpha excluded); hot pixels and NaN are left out.
   const step = Math.max(1, Math.floor(count / 200_000));
   const seen: number[] = [];
@@ -90,7 +93,7 @@ function deepToRGBA(ifd: IFD, width: number, height: number, bits: number): Uint
   const scale = high > low ? 255 / (high - low) : 0;
   const level = (v: number) => (Number.isFinite(v) ? (v - low) * scale : 0);
   const out = new Uint8ClampedArray(width * height * 4);
-  for (let p = 0; p < width * height; p++) {
+  for (let p = 0; p < pixels; p++) {
     const o = p * 4;
     if (grey) {
       const g = photometric === 0 ? 255 - level(read(p)) : level(read(p));
@@ -101,6 +104,9 @@ function deepToRGBA(ifd: IFD, width: number, height: number, bits: number): Uint
       out[o + 2] = level(read(p * samples + 2));
     }
     out[o + 3] = 255;
+  }
+  for (let p = pixels; p < width * height; p++) {
+    out[p * 4 + 3] = 255;
   }
   return out;
 }

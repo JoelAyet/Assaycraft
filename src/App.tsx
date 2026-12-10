@@ -4,15 +4,15 @@ import { dismissToast, getState, navigate, setState, toast, useNotebook, type Ac
 import { beginOpening, finishOpening, flushAllWrites, hasPendingWrites, isOpenCurrent, openNotebook, rescan } from './notebook/actions';
 import { listKnownNotebooks, reopenNotebook } from './fs/registry';
 import { Sidebar } from './ui/Sidebar';
-import { Welcome } from './ui/Welcome';
+const Welcome = lazy(() => import('./ui/Welcome').then((m) => ({ default: m.Welcome })));
 import { HomePage } from './ui/HomePage';
-import { DocPage } from './ui/DocPage';
-import { ProtocolsPage } from './ui/protocols';
-import { StocksPage } from './stocks/StocksPage';
-import { PhonePage } from './ui/PhonePage';
+const DocPage = lazy(() => import('./ui/DocPage').then((m) => ({ default: m.DocPage })));
+const ProtocolsPage = lazy(() => import('./ui/protocols').then((m) => ({ default: m.ProtocolsPage })));
+const StocksPage = lazy(() => import('./stocks/StocksPage').then((m) => ({ default: m.StocksPage })));
+const PhonePage = lazy(() => import('./ui/PhonePage').then((m) => ({ default: m.PhonePage })));
 import { openConnectComputer } from './ui/ConnectComputer';
 import { parsePairCode } from './sync/manager';
-import { CardPeek } from './ui/CardPeek';
+const CardPeek = lazy(() => import('./ui/CardPeek').then((m) => ({ default: m.CardPeek })));
 import { CommandPalette } from './ui/CommandPalette';
 import { ContextMenuHost, DialogHost } from './ui/overlay';
 import { TourHost } from './ui/Tour';
@@ -28,6 +28,7 @@ const NotesPage = lazy(() => import('./ui/NotesPage').then((m) => ({ default: m.
 const LiteraturePage = lazy(() => import('./literature/LiteraturePage').then((m) => ({ default: m.LiteraturePage })));
 const TrashPage = lazy(() => import('./ui/TrashPage').then((m) => ({ default: m.TrashPage })));
 const SettingsPage = lazy(() => import('./ui/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const SlashMenuHost = lazy(() => import('./editor/slash').then((m) => ({ default: m.SlashMenuHost })));
 
 function useAppearance(theme: Theme, accent: Accent, pageFont: PageFont) {
   useEffect(() => {
@@ -118,9 +119,13 @@ function Shell() {
       if (e.key === 'Escape' && getState().navOpen) {
         setState({ navOpen: false });
       } else if (mod && !e.altKey && e.key.toLowerCase() === 'k') {
+        const openModals = document.querySelectorAll('.dialog-backdrop');
+        if (!getState().paletteOpen ? openModals.length > 0 : openModals[openModals.length - 1]?.classList.contains('gc-palette-backdrop') === false)
+          return;
         e.preventDefault();
         setState({ paletteOpen: !getState().paletteOpen });
       } else if (mod && e.altKey && e.key.toLowerCase() === 'n') {
+        if (document.querySelector('.dialog-backdrop')) return;
         e.preventDefault();
         openNewEntryDialog({});
       }
@@ -165,7 +170,10 @@ function Shell() {
           <Page />
         </Suspense>
       </main>
-      <CardPeek />
+      <Suspense fallback={null}>
+        <CardPeek />
+        <SlashMenuHost />
+      </Suspense>
       <CommandPalette />
     </div>
   );
@@ -261,7 +269,13 @@ export function App() {
   }, []);
   return (
     <>
-      {vault ? <Shell /> : booting ? null : <Welcome />}
+      {vault ? (
+        <Shell />
+      ) : booting ? null : (
+        <Suspense fallback={null}>
+          <Welcome />
+        </Suspense>
+      )}
       <DialogHost />
       <TourHost />
       <TooltipHost />

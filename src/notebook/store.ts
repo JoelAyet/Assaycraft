@@ -232,9 +232,20 @@ export function navigate(route: Route, opts: { replace?: boolean } = {}) {
   }
 }
 
+export function openPeek(path: string, split = false) {
+  const { route } = getState();
+  if (route.name === 'doc' && route.path === path) return;
+  setState(split ? { peek: path, peekSplit: path } : { peek: path });
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('popstate', () => {
-    if (getState().vault) setState({ route: hashToRoute(location.hash), navOpen: false });
+    const { vault, peek, peekSplit } = getState();
+    if (!vault) return;
+    const route = hashToRoute(location.hash);
+    const docked = !!peek && peek === peekSplit;
+    const keep = route.name !== 'doc' || (docked && route.path !== peek);
+    setState({ route, peek: keep ? peek : null, peekSplit: keep ? peekSplit : null, navOpen: false });
   });
 }
 

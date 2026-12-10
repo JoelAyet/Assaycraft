@@ -210,8 +210,16 @@ interface Loaded {
 }
 const loaded = new Map<string, Loaded>();
 const loading = new Map<string, Promise<Loaded>>();
+let cacheGen = 0;
 /** How long a fetched calendar is used before it is fetched again. */
 const FRESH = 10 * 60 * 1000;
+
+/** Drop cached external calendar events (e.g. when closing or switching notebooks). */
+export function clearExternalCalendars() {
+  cacheGen++;
+  loaded.clear();
+  loading.clear();
+}
 
 /** A calendar's events, fetched again when older than ten minutes (or when `force`). */
 export function loadCalendar(url: string, force = false): Promise<Loaded> {
@@ -219,6 +227,7 @@ export function loadCalendar(url: string, force = false): Promise<Loaded> {
   if (have && !force && Date.now() - have.at < FRESH) return Promise.resolve(have);
   const running = loading.get(url);
   if (running) return running;
+  const gen = cacheGen;
   const p = fetchCalendarText(url)
     .then(parseCalendar)
     .then(
@@ -227,8 +236,8 @@ export function loadCalendar(url: string, force = false): Promise<Loaded> {
       (err: Error): Loaded => ({ at: Date.now(), parsed: have?.parsed, error: err.message }),
     )
     .then((l) => {
-      loaded.set(url, l);
-      loading.delete(url);
+      if (gen === cacheGen) loaded.set(url, l);
+      if (loading.get(url) === p) loading.delete(url);
       return l;
     });
   loading.set(url, p);

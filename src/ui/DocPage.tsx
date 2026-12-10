@@ -42,10 +42,12 @@ import { DocIndex } from './DocIndex';
 import { openVersionHistory } from '../history/HistoryDialog';
 import { openFailedDialog } from './failedNext';
 import { navigate, toast, useNotebook, BUILTIN_EXPERIMENTS_BOARD } from '../notebook/store';
+import { useDocsBesidesSaves } from '../notebook/useDocs';
 import {
   createTemplate,
   duplicateDoc,
   flushWrite,
+  kindForPath,
   linkFlowStep,
   patchMeta,
   readDoc,
@@ -79,33 +81,46 @@ import { READING_STATUSES, fullCitation, readingStatus, refFromMeta, toBibtex } 
 import { openPaperDialog } from '../literature/PaperDialog';
 import { writeClipboard } from '../lib/clipboard';
 
-function useTitle(meta: DocMeta) {
+function useTitle(meta: DocMeta, disabled = false) {
   const [title, setTitle] = useState(meta.title);
   const editing = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
   useEffect(() => {
     if (!editing.current) setTitle(meta.title);
   }, [meta.title]);
   const pathRef = useRef(meta.path);
   pathRef.current = meta.path;
   const commit = useCallback(() => {
+    if (disabledRef.current) return;
     editing.current = false;
-    if (timer.current) clearTimeout(timer.current);
+    if (timer.current !== null) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
     void syncFileName(pathRef.current);
   }, []);
   const change = (v: string) => {
+    if (disabledRef.current) return;
     editing.current = true;
     setTitle(v);
     patchMeta(pathRef.current, { title: v });
-    if (timer.current) clearTimeout(timer.current);
+    if (timer.current !== null) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
+      timer.current = null;
       editing.current = false;
       void syncFileName(pathRef.current);
     }, 1800);
   };
   useEffect(
     () => () => {
-      if (timer.current) clearTimeout(timer.current);
+      if (timer.current !== null || editing.current) {
+        if (timer.current !== null) clearTimeout(timer.current);
+        timer.current = null;
+        editing.current = false;
+        if (!disabledRef.current) void syncFileName(pathRef.current);
+      }
     },
     [],
   );
@@ -113,9 +128,10 @@ function useTitle(meta: DocMeta) {
 }
 
 function EntryProps({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }) {
-  const statuses = useNotebook((s) => s.config.entryStatuses);
-  const inFlow = useNotebook((s) => !!flowOfStep(meta.id, Object.values(s.docs)));
   const p = meta.path;
+  const statuses = useNotebook((s) => s.config.entryStatuses);
+  const docs = useDocsBesidesSaves(p);
+  const inFlow = useMemo(() => !!flowOfStep(meta.id, Object.values(docs)), [docs, meta.id]);
   return (
     <div className="gc-props">
       <Prop label="Status">
@@ -221,7 +237,7 @@ function showCurrentStep(list: HTMLOListElement | null) {
  * the next step, to open it or, when it has not been started, to start it from here.
  */
 function FlowBar({ meta }: { meta: DocMeta }) {
-  const docs = useNotebook((s) => s.docs);
+  const docs = useDocsBesidesSaves(meta.path);
   const found = useMemo(() => flowOfStep(meta.id, Object.values(docs)), [docs, meta.id]);
   const byId = useMemo(() => entriesById(Object.values(docs)), [docs]);
   if (!found) return null;
@@ -329,15 +345,15 @@ function FlowBar({ meta }: { meta: DocMeta }) {
 }
 
 /** A note has only a date and tags: it belongs to no project and has no status. */
-function NoteProps({ meta }: { meta: DocMeta }) {
+function NoteProps({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }) {
   const p = meta.path;
   return (
     <div className="gc-props">
       <Prop label="Date">
-        <DateField value={meta.date} onChange={(date) => patchMeta(p, { date })} />
+        <DateField value={meta.date} onChange={(date) => patchMeta(p, { date })} disabled={readOnly} />
       </Prop>
       <Prop label="Tags">
-        <TagInput tags={meta.tags} onChange={(tags) => patchMeta(p, { tags })} />
+        <TagInput tags={meta.tags} onChange={(tags) => patchMeta(p, { tags })} disabled={readOnly} />
       </Prop>
       <Prop label="Modified">
         <span className="gc-prop-text muted" title={formatDate(meta.modified, true)}>
@@ -367,7 +383,7 @@ const givenFirst = (a: string) =>
 function ReferenceProps({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }) {
   const p = meta.path;
   const info = refFromMeta(meta);
-  const docs = useNotebook((s) => s.docs);
+  const docs = useDocsBesidesSaves(p);
   const citedIn = useMemo(() => backlinksOf(meta, Object.values(docs)), [docs, meta]);
   const [allAuthors, setAllAuthors] = useState(false);
   const authors = allAuthors || info.authors.length <= 10 ? info.authors : info.authors.slice(0, 8);
@@ -450,7 +466,7 @@ function ReferenceProps({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }
 
 /** Other pages that link to this one (only shown when there are some). */
 function LinkedFrom({ meta }: { meta: DocMeta }) {
-  const docs = useNotebook((s) => s.docs);
+  const docs = useDocsBesidesSaves(meta.path);
   const from = useMemo(() => backlinksOf(meta, Object.values(docs)), [docs, meta]);
   if (!from.length) return null;
   return (
@@ -461,7 +477,7 @@ function LinkedFrom({ meta }: { meta: DocMeta }) {
 }
 
 export function LinkedEntries({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }) {
-  const docs = useNotebook((s) => s.docs);
+  const docs = useDocsBesidesSaves(meta.path);
   const links = meta.links ?? [];
   const byId = (id: string) => Object.values(docs).find((d) => d.id === id && d.kind === 'entry');
   return (
@@ -582,8 +598,8 @@ export function CardProps({ meta, readOnly }: { meta: DocMeta; readOnly: boolean
   );
 }
 
-function TemplateProps({ meta }: { meta: DocMeta }) {
-  const docs = useNotebook((s) => s.docs);
+function TemplateProps({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }) {
+  const docs = useDocsBesidesSaves(meta.path);
   // null until the template has been read: saying it has no variables before then would be wrong.
   const [vars, setVars] = useState<TemplateVariable[] | null>(null);
   const [issues, setIssues] = useState<TemplateIssue[] | null>(null);
@@ -613,6 +629,7 @@ function TemplateProps({ meta }: { meta: DocMeta }) {
           className="gc-prop-input"
           value={meta.description ?? ''}
           placeholder="What is this template for?"
+          disabled={readOnly}
           onChange={(v) => patchMeta(meta.path, { description: v })}
         />
       </Prop>
@@ -622,16 +639,17 @@ function TemplateProps({ meta }: { meta: DocMeta }) {
             className="gc-prop-input mono"
             value={entryTitle}
             placeholder="e.g. Cloning of {{Construct}}"
+            disabled={readOnly}
             onChange={(e) => patchMeta(meta.path, { extra: { ...meta.extra, entryTitle: e.target.value || undefined } })}
           />
         </Prop>
       )}
       <Prop label="Tags">
-        <TagInput tags={meta.tags} onChange={(tags) => patchMeta(meta.path, { tags })} />
+        <TagInput tags={meta.tags} onChange={(tags) => patchMeta(meta.path, { tags })} disabled={readOnly} />
       </Prop>
       {meta.kind === 'template' && (
         <Prop label="Protocols">
-          <LinkedProtocols meta={meta} readOnly={false} />
+          <LinkedProtocols meta={meta} readOnly={readOnly} />
         </Prop>
       )}
       <Prop label="Asks for">
@@ -704,7 +722,7 @@ function kindLabel(meta: DocMeta, board: DocMeta | undefined) {
 }
 
 export function Breadcrumbs({ meta }: { meta: DocMeta }) {
-  const docs = useNotebook((s) => s.docs);
+  const boardTitle = useNotebook((s) => (meta.kind === 'card' ? s.docs[`${dirname(meta.path)}/${LAYOUT.boardFile}`]?.title : undefined));
   const crumbs: { label: string; onClick?: () => void }[] = [];
   const parts = meta.path.split('/');
   if (meta.kind === 'entry') {
@@ -720,9 +738,8 @@ export function Breadcrumbs({ meta }: { meta: DocMeta }) {
   } else if (meta.kind === 'reference') {
     crumbs.push({ label: 'Literature', onClick: () => navigate({ name: 'literature' }) });
   } else if (meta.kind === 'card') {
-    const board = docs[`${dirname(meta.path)}/${LAYOUT.boardFile}`];
     crumbs.push({ label: 'Boards' });
-    crumbs.push({ label: board?.title ?? basename(dirname(meta.path)), onClick: () => navigate({ name: 'board', path: dirname(meta.path) }) });
+    crumbs.push({ label: boardTitle ?? basename(dirname(meta.path)), onClick: () => navigate({ name: 'board', path: dirname(meta.path) }) });
   } else {
     crumbs.push({ label: 'Templates', onClick: () => navigate({ name: 'templates' }) });
     if (meta.kind === 'subtemplate') crumbs.push({ label: 'Sub-templates', onClick: () => navigate({ name: 'templates' }) });
@@ -743,7 +760,7 @@ export function Breadcrumbs({ meta }: { meta: DocMeta }) {
 }
 
 export function DocHeader({ meta, readOnly, compact }: { meta: DocMeta; readOnly: boolean; compact?: boolean }) {
-  const { title, change, commit } = useTitle(meta);
+  const { title, change, commit } = useTitle(meta, readOnly);
   const [fresh] = useState(() => takeFreshTitle(meta.path));
   const board = useNotebook((s) => (meta.kind === 'card' ? s.docs[`${dirname(meta.path)}/${LAYOUT.boardFile}`] : undefined));
   const kind = kindLabel(meta, board);
@@ -793,9 +810,9 @@ export function DocHeader({ meta, readOnly, compact }: { meta: DocMeta; readOnly
         {meta.kind === 'protocol' && <ProtocolProps meta={meta} readOnly={readOnly} />}
         {meta.kind === 'card' && <CardProps meta={meta} readOnly={readOnly} />}
       </PropsFold>
-      {meta.kind === 'note' && <NoteProps meta={meta} />}
+      {meta.kind === 'note' && <NoteProps meta={meta} readOnly={readOnly} />}
       {meta.kind === 'reference' && <ReferenceProps meta={meta} readOnly={readOnly} />}
-      {(meta.kind === 'template' || meta.kind === 'subtemplate') && <TemplateProps meta={meta} />}
+      {(meta.kind === 'template' || meta.kind === 'subtemplate') && <TemplateProps meta={meta} readOnly={readOnly} />}
     </header>
   );
 }
@@ -909,6 +926,10 @@ function DocLoader({ path }: { path: string }) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
+    if (!kindForPath(path)) {
+      setError('This file is not a notebook page.');
+      return;
+    }
     readDoc(path)
       .then(({ meta: m, body: b }) => {
         if (cancelled) return;
@@ -966,7 +987,7 @@ function ImportedBanner({ meta, sourceOpen }: { meta: DocMeta; sourceOpen: boole
 }
 
 /** Shown at the top of a planned entry before it has started and received an experiment ID. */
-function PlannedBanner({ meta }: { meta: DocMeta }) {
+function PlannedBanner({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }) {
   if (!isPlannedEntry(meta)) return null;
   const today = localDate();
   const due = !!meta.date && meta.date <= today;
@@ -992,16 +1013,18 @@ function PlannedBanner({ meta }: { meta: DocMeta }) {
           {hasDeferred && meta.template ? ` Template “${meta.template}” will be filled when started.` : ''}
         </span>
       </div>
-      <div className="gc-planned-banner-actions">
-        {hasDeferred && (
-          <button className="btn btn-sm" onClick={() => void prepPlannedTemplate(meta.path)}>
-            Fill template…
+      {!readOnly && (
+        <div className="gc-planned-banner-actions">
+          {hasDeferred && (
+            <button className="btn btn-sm" onClick={() => void prepPlannedTemplate(meta.path)}>
+              Fill template…
+            </button>
+          )}
+          <button className="btn btn-sm btn-primary" onClick={() => void startPlannedExperiment(meta.path)}>
+            <Play /> Start experiment
           </button>
-        )}
-        <button className="btn btn-sm btn-primary" onClick={() => void startPlannedExperiment(meta.path)}>
-          <Play /> Start experiment
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1121,7 +1144,7 @@ function DocView({ meta, body }: { meta: DocMeta; body: string }) {
         <div className="gc-doc-scroll" ref={setScrollEl}>
           <article className={`gc-doc ${isTpl ? 'is-template' : ''}`}>
             <DocHeader meta={meta} readOnly={readOnly} />
-            <PlannedBanner meta={meta} />
+            <PlannedBanner meta={meta} readOnly={readOnly} />
             {meta.kind === 'entry' && <FlowBar meta={meta} />}
             {isProtocol && <ImportedBanner meta={meta} sourceOpen={sourceOpen} />}
             {isTpl && (

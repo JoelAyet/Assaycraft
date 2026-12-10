@@ -7,7 +7,7 @@
  * lab's box shows to the others as taken; that version of this file (in Assaycraft_server) has
  * those. A notebook of one's own has one set of freezers: its space is '' throughout.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { Box as BoxIcon, Lock, MoreHorizontal, Pencil, Plus, Snowflake, Trash2, ArrowRightLeft, TestTube } from 'lucide-react';
 import { navigate, toast, useNotebook } from '../notebook/store';
 import type { DocMeta } from '../notebook/model';
@@ -44,8 +44,10 @@ import {
 } from './freezers';
 import { changeFreezers, freezerPath, loadFreezers, moveTubeTo, useFreezers, writeLocation } from './freezerActions';
 import { StockPicker } from './StockPicker';
-import { stockIcon } from './StocksPage';
-import { View3DIcon, VirtualFreezer3D, type Stage3D } from './VirtualFreezer3D';
+import { stockIcon, View3DIcon } from '../ui/scienceIcons';
+import type { Stage3D } from './VirtualFreezer3D';
+
+const VirtualFreezer3D = lazy(() => import('./VirtualFreezer3D').then((m) => ({ default: m.VirtualFreezer3D })));
 
 /** The notebook's spaces: one, its own (''). */
 const SPACES = [''];
@@ -296,8 +298,8 @@ function FreezerDialog({ freezer, close, onSave }: { freezer?: Freezer; close: (
           </div>
         </div>
         <span className="field-hint">
-          {nRacks} {nRacks === 1 ? 'rack' : 'racks'} × {nShelves} {nShelves === 1 ? 'drawer' : 'drawers'} × {nBoxes}{' '}
-          {nBoxes === 1 ? 'box' : 'boxes'} per drawer ({nRacks * nShelves * nBoxes} box slots total).
+          {nRacks} {nRacks === 1 ? 'rack' : 'racks'} × {nShelves} {nShelves === 1 ? 'drawer' : 'drawers'} × {nBoxes} {nBoxes === 1 ? 'box' : 'boxes'}{' '}
+          per drawer ({nRacks * nShelves * nBoxes} box slots total).
         </span>
         <button type="submit" hidden />
       </form>
@@ -643,8 +645,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
   const [openShelf, setOpenShelf] = useState<number>(() => box?.shelf ?? 1);
   const [stage, setStage] = useState<Stage3D>(() => (boxId ? 'box' : 'rack'));
 
-  const activeFreezer =
-    freezers?.freezers.find((f) => f.id === activeFreezerId) ?? freezer ?? freezers?.freezers[0];
+  const activeFreezer = freezers?.freezers.find((f) => f.id === activeFreezerId) ?? freezer ?? freezers?.freezers[0];
 
   useEffect(() => {
     setPos(null);
@@ -704,7 +705,11 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
   };
 
   const freezerMenu = (f: Freezer): MenuItemSpec[] => [
-    { label: 'New box here…', icon: <Plus />, onSelect: () => newBox({ freezer: f.id, shelf: f.id === activeFreezer?.id ? openShelf : 1, rack: f.id === activeFreezer?.id ? openRack : 1 }) },
+    {
+      label: 'New box here…',
+      icon: <Plus />,
+      onSelect: () => newBox({ freezer: f.id, shelf: f.id === activeFreezer?.id ? openShelf : 1, rack: f.id === activeFreezer?.id ? openRack : 1 }),
+    },
     {
       label: 'Edit…',
       icon: <Pencil />,
@@ -840,9 +845,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
         <div className="empty-state">
           <Snowflake />
           <h3>No freezers yet</h3>
-          <p>
-            Add your −80 °C and −20 °C freezers, then slide out a rack, pull out a drawer and open a cryo box in 3D to place your tubes.
-          </p>
+          <p>Add your −80 °C and −20 °C freezers, then slide out a rack, pull out a drawer and open a cryo box in 3D to place your tubes.</p>
           {!readOnly && (
             <button className="btn btn-primary" onClick={newFreezer}>
               <Plus /> New freezer
@@ -852,38 +855,40 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
       ) : (
         <div className="gc-freezer-wrap">
           {viewMode === '3d' && activeFreezer && (
-            <VirtualFreezer3D
-              freezers={freezers.freezers}
-              activeFreezer={activeFreezer}
-              boxes={freezers.boxes}
-              activeBox={box}
-              docs={docs}
-              stage={stage}
-              openRack={openRack}
-              openShelf={openShelf}
-              selectedPos={pos}
-              readOnly={readOnly}
-              onSelectFreezer={(fid) => {
-                setActiveFreezerId(fid);
-                const first = freezers.boxes.find((b) => b.freezer === fid);
-                setOpenRack(first ? rackOf(first) : 1);
-                setOpenShelf(first ? first.shelf : 1);
-                setStage('rack');
-              }}
-              onChangeStage={(next) => {
-                if (next.rack !== undefined) setOpenRack(next.rack);
-                if (next.shelf !== undefined) setOpenShelf(next.shelf);
-                if (next.box) {
-                  show(next.box);
-                } else {
-                  setStage(next.stage);
-                }
-              }}
-              onSelectPos={setPos}
-              onRequestPutTube={putHere}
-              onRequestNewBox={(at) => newBox(at)}
-              onToggle2D={() => setViewMode('2d')}
-            />
+            <Suspense fallback={<div className="gc-freezer-3d-loading" />}>
+              <VirtualFreezer3D
+                freezers={freezers.freezers}
+                activeFreezer={activeFreezer}
+                boxes={freezers.boxes}
+                activeBox={box}
+                docs={docs}
+                stage={stage}
+                openRack={openRack}
+                openShelf={openShelf}
+                selectedPos={pos}
+                readOnly={readOnly}
+                onSelectFreezer={(fid) => {
+                  setActiveFreezerId(fid);
+                  const first = freezers.boxes.find((b) => b.freezer === fid);
+                  setOpenRack(first ? rackOf(first) : 1);
+                  setOpenShelf(first ? first.shelf : 1);
+                  setStage('rack');
+                }}
+                onChangeStage={(next) => {
+                  if (next.rack !== undefined) setOpenRack(next.rack);
+                  if (next.shelf !== undefined) setOpenShelf(next.shelf);
+                  if (next.box) {
+                    show(next.box);
+                  } else {
+                    setStage(next.stage);
+                  }
+                }}
+                onSelectPos={setPos}
+                onRequestPutTube={putHere}
+                onRequestNewBox={(at) => newBox(at)}
+                onToggle2D={() => setViewMode('2d')}
+              />
+            </Suspense>
           )}
 
           <div className="gc-freezer">
@@ -909,9 +914,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                         <Snowflake />
                         <span className="gc-freezer-unit-name">
                           <strong>{f.name}</strong>
-                          <small>
-                            {[f.temp, `${racksOfFreezer(f)}×${f.shelves}×${boxesPerDrawerOf(f)}`].filter(Boolean).join(' · ')}
-                          </small>
+                          <small>{[f.temp, `${racksOfFreezer(f)}×${f.shelves}×${boxesPerDrawerOf(f)}`].filter(Boolean).join(' · ')}</small>
                         </span>
                       </button>
                       {!readOnly && (
@@ -938,29 +941,31 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                               Drawer {n} <small>Shelf {n}</small>
                             </button>
                             <div className="gc-freezer-shelf-boxes">
-                              {on.length === 0 ? (
-                                !readOnly && (
-                                  <button type="button" className="gc-freezer-add-box" onClick={() => newBox({ freezer: f.id, shelf: n, rack: openRack })}>
-                                    + New cryo box
-                                  </button>
-                                )
-                              ) : (
-                                on.map((b) => (
-                                  <button
-                                    key={b.id}
-                                    type="button"
-                                    className={`gc-freezer-box ${b.id === box?.id ? 'active' : ''}`}
-                                    aria-current={b.id === box?.id ? 'true' : undefined}
-                                    onClick={() => show(b)}
-                                  >
-                                    <BoxIcon />
-                                    <span className="gc-freezer-box-name">{b.name}</span>
-                                    <span className="gc-freezer-count">
-                                      R{rackOf(b)} · {filled(b)}/{capacity(b)}
-                                    </span>
-                                  </button>
-                                ))
-                              )}
+                              {on.length === 0
+                                ? !readOnly && (
+                                    <button
+                                      type="button"
+                                      className="gc-freezer-add-box"
+                                      onClick={() => newBox({ freezer: f.id, shelf: n, rack: openRack })}
+                                    >
+                                      + New cryo box
+                                    </button>
+                                  )
+                                : on.map((b) => (
+                                    <button
+                                      key={b.id}
+                                      type="button"
+                                      className={`gc-freezer-box ${b.id === box?.id ? 'active' : ''}`}
+                                      aria-current={b.id === box?.id ? 'true' : undefined}
+                                      onClick={() => show(b)}
+                                    >
+                                      <BoxIcon />
+                                      <span className="gc-freezer-box-name">{b.name}</span>
+                                      <span className="gc-freezer-count">
+                                        R{rackOf(b)} · {filled(b)}/{capacity(b)}
+                                      </span>
+                                    </button>
+                                  ))}
                             </div>
                           </li>
                         );
@@ -979,13 +984,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                 {!readOnly && (
                   <button
                     className="btn btn-primary"
-                    onClick={() =>
-                      newBox(
-                        activeFreezer
-                          ? { freezer: activeFreezer.id, shelf: openShelf || 1, rack: openRack || 1 }
-                          : undefined,
-                      )
-                    }
+                    onClick={() => newBox(activeFreezer ? { freezer: activeFreezer.id, shelf: openShelf || 1, rack: openRack || 1 } : undefined)}
                   >
                     <Plus /> New box
                   </button>

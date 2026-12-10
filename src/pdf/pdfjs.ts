@@ -13,7 +13,12 @@ type Lib = typeof PdfJs;
 
 let lib: Promise<Lib> | null = null;
 
-const unpack = (base64: string) => strFromU8(gunzipSync(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))));
+function unpack(base64: string): string {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return strFromU8(gunzipSync(bytes));
+}
 const scriptUrl = (code: string) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
 
 /**
@@ -24,8 +29,20 @@ const classicWorker = (code: string) => code.replace(/export\s*\{[^}]*\};?\s*$/,
 
 export function loadPdfjs(): Promise<Lib> {
   lib ??= (async () => {
-    const pdfjs = (await import(/* @vite-ignore */ scriptUrl(unpack(library)))) as Lib;
-    pdfjs.GlobalWorkerOptions.workerPort = new Worker(scriptUrl(classicWorker(unpack(worker))), { name: 'pdf.js' });
+    const libUrl = scriptUrl(unpack(library));
+    let pdfjs: Lib;
+    try {
+      pdfjs = (await import(/* @vite-ignore */ libUrl)) as Lib;
+    } finally {
+      URL.revokeObjectURL(libUrl);
+    }
+    const workerUrl = scriptUrl(classicWorker(unpack(worker)));
+    try {
+      pdfjs.GlobalWorkerOptions.workerPort = new Worker(workerUrl, { name: 'pdf.js' });
+    } catch (err) {
+      URL.revokeObjectURL(workerUrl);
+      throw err;
+    }
     return pdfjs;
   })().catch((err: unknown) => {
     lib = null;

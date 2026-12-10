@@ -62,3 +62,5 @@ export interface PdfInfo {
   keywords?: string;
   pageCount: number;
 }
+
+export const FIGURE_SRC = 'figure:';

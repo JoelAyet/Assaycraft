@@ -90,6 +90,16 @@ export function formatTimeRange(time?: string, endTime?: string): string {
 export function parseDate(value: unknown): Date | null {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
   if (typeof value !== 'string' && typeof value !== 'number') return null;
+  if (typeof value === 'string') {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+    if (m) {
+      const y = Number(m[1]);
+      const mo = Number(m[2]);
+      const day = Number(m[3]);
+      const dt = new Date(y, mo - 1, day);
+      return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === day ? dt : null;
+    }
+  }
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : d;
 }

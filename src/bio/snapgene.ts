@@ -68,7 +68,7 @@ function parseFeatures(xml: string, circular: boolean): SeqFeature[] {
       strand,
       color,
       segments,
-      ...featureBounds(segments, circular),
+      ...featureBounds(segments, circular, strand),
       note,
     });
   }

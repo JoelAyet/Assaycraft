@@ -75,7 +75,10 @@ function tableFromHtml(html: string): string[][] | null {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const table = doc.querySelector('table');
   if (!table) return null;
-  return Array.from(table.querySelectorAll('tr')).map((tr) => Array.from(tr.querySelectorAll('td,th')).map((td) => (td.textContent ?? '').trim()));
+  const rows = Array.from(table.rows)
+    .filter((tr) => tr.closest('table') === table && tr.cells.length > 0)
+    .map((tr) => Array.from(tr.cells).map((td) => (td.textContent ?? '').trim()));
+  return rows.length ? rows : null;
 }
 
 /** Arithmetic series detection for the fill handle: [1, 2] → 3, 4, … */
@@ -257,6 +260,19 @@ export function SheetView({ node, updateAttributes, editor, getPos, deleteNode }
     point.current = null;
     focusGrid();
   };
+
+  const commitOnUnmount = useRef(() => {});
+  commitOnUnmount.current = () => {
+    const e = editingRef.current;
+    if (!e || !editable || editor.isDestroyed) return;
+    const pos = getPos();
+    if (typeof pos !== 'number') return;
+    const n = editor.state.doc.nodeAt(pos);
+    if (!n || n.type.name !== 'spreadsheet') return;
+    const d = normalizeSheet(n.attrs.data as SheetData);
+    if ((d.rows[e.r]?.[e.c] ?? '') !== e.value) write(setCells(d, [{ r: e.r, c: e.c, v: e.value }]));
+  };
+  useEffect(() => () => commitOnUnmount.current(), []);
 
   const clearRect = (r: Rect) => {
     const updates: { r: number; c: number; v: string }[] = [];
@@ -609,10 +625,12 @@ export function SheetView({ node, updateAttributes, editor, getPos, deleteNode }
     } else if (text) cells = parseDelimited(text);
     else cells = tableFromHtml(html);
     if (!cells || !cells.length) return;
+    const maxCols = Math.max(...cells.map((x) => x.length));
+    if (maxCols <= 0) return;
     const r0 = rect.r1;
     const c0 = rect.c1;
     const single = cells.length === 1 && cells[0].length === 1;
-    const target: Rect = single ? rect : { r1: r0, c1: c0, r2: r0 + cells.length - 1, c2: c0 + Math.max(...cells.map((x) => x.length)) - 1 };
+    const target: Rect = single ? rect : { r1: r0, c1: c0, r2: r0 + cells.length - 1, c2: c0 + maxCols - 1 };
     const updates: { r: number; c: number; v: string }[] = [];
     for (let r = target.r1; r <= target.r2; r++) {
       for (let c = target.c1; c <= target.c2; c++) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 /**
@@ -38,6 +38,7 @@ interface Shown {
 
 export function TooltipHost() {
   const [shown, setShown] = useState<Shown | null>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let current: HTMLElement | null = null;
@@ -62,7 +63,7 @@ export function TooltipHost() {
           name: current.dataset.tip ?? '',
           desc: current.dataset.tipDesc,
           keys: current.dataset.tipKey,
-          x: Math.min(window.innerWidth - 130, Math.max(130, r.left + r.width / 2)),
+          x: r.left + r.width / 2,
           y: above ? r.top - 8 : r.bottom + 8,
           above,
         });
@@ -71,18 +72,32 @@ export function TooltipHost() {
     document.addEventListener('pointerover', over);
     document.addEventListener('pointerdown', hide, true);
     document.addEventListener('keydown', hide, true);
+    document.addEventListener('focusin', hide);
+    document.documentElement.addEventListener('pointerleave', hide);
+    window.addEventListener('blur', hide);
     window.addEventListener('scroll', hide, true);
     return () => {
       clearTimeout(timer);
       document.removeEventListener('pointerover', over);
       document.removeEventListener('pointerdown', hide, true);
       document.removeEventListener('keydown', hide, true);
+      document.removeEventListener('focusin', hide);
+      document.documentElement.removeEventListener('pointerleave', hide);
+      window.removeEventListener('blur', hide);
       window.removeEventListener('scroll', hide, true);
     };
   }, []);
+  useLayoutEffect(() => {
+    const el = tipRef.current;
+    if (!shown || !el) return;
+    const half = el.offsetWidth / 2;
+    const min = 8 + half;
+    const max = Math.max(min, window.innerWidth - 8 - half);
+    el.style.left = `${Math.min(Math.max(min, shown.x), max)}px`;
+  }, [shown]);
   if (!shown) return null;
   return createPortal(
-    <div className={`gc-tip ${shown.above ? 'is-above' : ''}`} role="tooltip" style={{ left: shown.x, top: shown.y }}>
+    <div ref={tipRef} className={`gc-tip ${shown.above ? 'is-above' : ''}`} role="tooltip" style={{ left: shown.x, top: shown.y }}>
       <span className="gc-tip-head">
         <strong>{shown.name}</strong>
         {shown.keys && <kbd>{shown.keys}</kbd>}

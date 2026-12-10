@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { Popover, usePopover } from './overlay';
+import { MenuList, Popover, restoreFocus, usePopover, type MenuItemSpec } from './overlay';
 import { saveConfig } from '../notebook/actions';
 import { getState, useNotebook } from '../notebook/store';
 import { COLOR_NAMES, PRIORITIES, type ColorName, type Priority, type StatusOption } from '../notebook/model';
@@ -37,12 +37,39 @@ export function OptionSelect({
 }) {
   const p = usePopover();
   const current = options.find((o) => o.id === value);
+  const close = () => {
+    p.close();
+    restoreFocus(p.ref.current);
+  };
+  const menuItems: MenuItemSpec[] = [
+    ...options.map((o): MenuItemSpec => ({
+      label: (
+        <span className={`pill tone-${o.color}`}>
+          <span className="dot" />
+          {o.name}
+        </span>
+      ),
+      trailing: o.id === value ? <Check className="gc-check" /> : undefined,
+      onSelect: () => onChange(o.id),
+    })),
+    ...(allowEmpty
+      ? ([
+          'sep',
+          {
+            label: <span className="muted">Clear</span>,
+            onSelect: () => onChange(undefined),
+          },
+        ] as MenuItemSpec[])
+      : []),
+  ];
   return (
     <>
       <button
         ref={p.ref}
         className={`pill ${current ? `tone-${current.color}` : 'gc-pill-empty'}`}
         disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={p.open}
         onClick={(e) => {
           e.stopPropagation();
           p.toggle();
@@ -52,37 +79,8 @@ export function OptionSelect({
         {current?.name ?? placeholder}
       </button>
       {p.open && (
-        <Popover anchor={p.ref.current} onClose={p.close}>
-          {options.map((o) => (
-            <button
-              key={o.id}
-              className="menu-item"
-              onClick={() => {
-                onChange(o.id);
-                p.close();
-              }}
-            >
-              <span className={`pill tone-${o.color}`}>
-                <span className="dot" />
-                {o.name}
-              </span>
-              {o.id === value && <Check className="gc-check" />}
-            </button>
-          ))}
-          {allowEmpty && (
-            <>
-              <div className="menu-sep" />
-              <button
-                className="menu-item"
-                onClick={() => {
-                  onChange(undefined);
-                  p.close();
-                }}
-              >
-                <span className="muted">Clear</span>
-              </button>
-            </>
-          )}
+        <Popover anchor={p.ref.current} onClose={close}>
+          <MenuList items={menuItems} onClose={close} />
         </Popover>
       )}
     </>

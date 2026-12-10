@@ -7,14 +7,28 @@ import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { Plugin } from 'vite';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 
 type Role = 'computer' | 'phone';
 const ROOM = /^\/connect\/([0-9a-f]{32})$/;
 const FEED = /^\/cal\/([A-Za-z0-9_-]{22})\.ics$/;
 const MAX_MESSAGE = 256 * 1024;
+const MAX_BUFFERED = 8 * 1024 * 1024;
 const other = (role: Role): Role => (role === 'computer' ? 'phone' : 'computer');
 const peerMessage = (present: boolean) => JSON.stringify({ relay: 'peer', present });
+
+function sendTo(ws: WebSocket | undefined, data: string | RawData, binary = false) {
+  if (!ws || ws.readyState !== ws.OPEN) return;
+  if (ws.bufferedAmount > MAX_BUFFERED) {
+    ws.terminate();
+    return;
+  }
+  try {
+    ws.send(data, { binary }, () => undefined);
+  } catch {
+    /* closed meanwhile */
+  }
+}
 
 export function devRelay(): Plugin {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
@@ -23,25 +37,38 @@ export function devRelay(): Plugin {
   const join = (room: string, role: Role, ws: WebSocket) => {
     const members = rooms.get(room) ?? new Map<Role, WebSocket>();
     rooms.set(room, members);
-    members.get(role)?.close(4000, 'Replaced by a newer connection');
+    try {
+      members.get(role)?.close(4000, 'Replaced by a newer connection');
+    } catch {
+      /* already closed */
+    }
     members.set(role, ws);
     const peer = () => members.get(other(role));
-    ws.send(peerMessage(!!peer()));
-    peer()?.send(peerMessage(true));
+    sendTo(ws, peerMessage(!!peer()));
+    sendTo(peer(), peerMessage(true));
     ws.on('message', (data, isBinary) => {
-      if (!isBinary && data.toString() === 'ping') return ws.send('pong');
-      peer()?.send(data, { binary: isBinary });
+      if (!isBinary && data.toString() === 'ping') return sendTo(ws, 'pong');
+      sendTo(peer(), data, isBinary);
     });
     ws.on('close', () => {
       if (members.get(role) !== ws) return;
       members.delete(role);
-      peer()?.send(peerMessage(false));
+      sendTo(peer(), peerMessage(false));
       if (!members.size) rooms.delete(room);
+    });
+    ws.on('error', () => {
+      ws.terminate();
     });
   };
 
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://localhost');
+    } catch {
+      socket.destroy();
+      return;
+    }
     const room = ROOM.exec(url.pathname)?.[1];
     if (!room) return; // Vite's own WebSocket (hot reload)
     const role = url.searchParams.get('as');

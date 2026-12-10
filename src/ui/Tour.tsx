@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { Compass } from 'lucide-react';
 import { getState as getNotebook, navigate, setState as setNotebook, useNotebook } from '../notebook/store';
 import { saveConfig } from '../notebook/actions';
-import { EXAMPLE_ENTRY_ID } from '../notebook/seed';
+import { EXAMPLE_ENTRY_ID } from '../notebook/model';
 import { PHONE, useMediaQuery } from '../lib/useMedia';
 import { openNewEntryDialog } from './NewEntryDialog';
 import { markWhatsNewSeen, maybeShowWhatsNew } from './WhatsNew';

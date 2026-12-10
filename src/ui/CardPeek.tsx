@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { Maximize2, MoreHorizontal, X } from 'lucide-react';
 import { navigate, setState, useNotebook } from '../notebook/store';
@@ -6,7 +6,7 @@ import { discardBlankDraft, keepDraft, readDoc } from '../notebook/actions';
 import { DocEditor } from '../editor/DocEditor';
 import { useMarqueeSelect } from '../editor/blockSelect';
 import { Breadcrumbs, DocHeader, docMenu } from './DocPage';
-import { MenuButton } from './overlay';
+import { MenuButton, useSheetFocus } from './overlay';
 
 /**
  * A doc beside the page: over it (a task, a protocol to read; a click outside closes it), or docked
@@ -17,38 +17,36 @@ function PeekPanel({ path, split }: { path: string; split: boolean }) {
   const [body, setBody] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
   useMarqueeSelect(meta?.locked ? null : editor, scrollEl);
   const close = () => {
     setState({ peek: null, peekSplit: null });
     // A task opened by New task and closed without anything in it is not kept.
     void discardBlankDraft(path);
   };
+  useSheetFocus(panelRef, !split && !!meta, close);
 
   useEffect(() => {
     let cancelled = false;
-    void readDoc(path).then(({ body: b }) => !cancelled && setBody(b));
+    void readDoc(path)
+      .then(({ body: b }) => !cancelled && setBody(b))
+      .catch(() => !cancelled && setBody(''));
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    // Docked, Escape is the editors' (closing a menu, leaving a table): the panel has its close button.
-    if (split) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || document.querySelector('.dialog-backdrop, .popover')) return;
-      const t = e.target as HTMLElement;
-      if (t.closest('.gc-sheet')) return;
-      close();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [split]);
-
   if (!meta) return null;
   const panel = (
-    <aside className={`gc-peek${split ? ' is-split' : ''}`} role={split ? 'complementary' : 'dialog'} aria-label={meta.title}>
+    <aside
+      ref={panelRef}
+      tabIndex={-1}
+      className={`gc-peek${split ? ' is-split' : ''}`}
+      role={split ? 'complementary' : 'dialog'}
+      aria-modal={!split || undefined}
+      aria-label={meta.title}
+    >
       <div className="gc-peek-top">
         <Breadcrumbs meta={meta} />
         <span className="spacer" />

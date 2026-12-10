@@ -32,7 +32,7 @@ import { useDocContext } from '../editor/context';
 import { rememberInsertionPoint } from '../editor/insertion';
 import { NodeInput } from '../editor/NodeInput';
 import { useVaultBlob } from '../editor/useVaultBlob';
-import { uniquePath } from '../fs/ops';
+import { releasePath, uniquePath } from '../fs/ops';
 import { writeClipboard } from '../lib/clipboard';
 import { downloadBlob, pickFiles } from '../lib/download';
 import { convertForNotebook, heicToJpeg, isHeicName } from '../lib/heic';
@@ -62,26 +62,8 @@ import {
   type ResultUnit,
 } from './model';
 
-/** Custom 24×24 icon for /result (gel / Western blot lanes & bands). */
-export function ResultGelIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <rect x="3" y="3" width="18" height="18" rx="2.5" />
-      <path d="M6.5 7.5h2.5M6.5 11.5h2.5M6.5 15.5h2.5" />
-      <path d="M11.5 9.5h3M11.5 14.5h3" />
-      <path d="M16.5 9.5h2M16.5 16.5h2" />
-    </svg>
-  );
-}
+import { ResultGelIcon } from '../ui/scienceIcons';
+export { ResultGelIcon };
 
 let focusNextResult = false;
 export function focusNextInsertedResult() {
@@ -172,7 +154,11 @@ async function saveStripFile(
   const { file: converted } = await convertForNotebook(file);
   const name = sanitizeFileName(converted.name || 'gel.png');
   const target = await uniquePath(ctx.vault, dir, name);
-  await ctx.vault.write(target, converted);
+  try {
+    await ctx.vault.write(target, converted);
+  } finally {
+    releasePath(ctx.vault, target);
+  }
   return relative(ctx.folder, target);
 }
 
@@ -317,6 +303,33 @@ function cssFilterFor(strip: ResultStrip): string {
   return parts.length ? parts.join(' ') : 'none';
 }
 
+function condValue(lane: ResultLane, cond: string): string {
+  return lane.conditions && Object.hasOwn(lane.conditions, cond) ? lane.conditions[cond] : lane.isLadder ? '' : '−';
+}
+
+function remapStripForCrop(
+  s: ResultStrip,
+  fromCrop: [number, number, number, number],
+  toCrop: [number, number, number, number] | undefined,
+  baseBands = s.bands,
+  baseLadder = s.ladder,
+): ResultStrip {
+  const [ox0, oy0, ox1, oy1] = fromCrop;
+  const [nx0, ny0, nx1, ny1] = toCrop ?? [0, 0, 1, 1];
+  const ocw = Math.max(0.05, ox1 - ox0);
+  const och = Math.max(0.05, oy1 - oy0);
+  const ncw = Math.max(0.05, nx1 - nx0);
+  const nch = Math.max(0.05, ny1 - ny0);
+  const mapX = (x: number) => Math.round(Math.min(1, Math.max(0, (ox0 + x * ocw - nx0) / ncw)) * 10000) / 10000;
+  const mapY = (y: number) => Math.round(Math.min(1, Math.max(0, (oy0 + y * och - ny0) / nch)) * 10000) / 10000;
+  return {
+    ...s,
+    crop: toCrop,
+    bands: baseBands.map((b) => ({ ...b, x: mapX(b.x), y: mapY(b.y) })),
+    ladder: baseLadder.map((m) => ({ ...m, y: mapY(m.y) })).sort((a, b) => a.y - b.y),
+  };
+}
+
 interface StripPanelProps {
   strip: ResultStrip;
   stripIndex: number;
@@ -415,9 +428,11 @@ function StripPanel({
     const onUp = () => {
       target.removeEventListener('pointermove', onMove);
       target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
     };
     target.addEventListener('pointermove', onMove);
     target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
   };
 
   const startBandDrag = (e: ReactPointerEvent, band: BandMark) => {
@@ -460,10 +475,12 @@ function StripPanel({
     const onUp = () => {
       target.removeEventListener('pointermove', onMove);
       target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
       if (!moved) setActiveBandId((cur) => (cur === band.id ? null : band.id));
     };
     target.addEventListener('pointermove', onMove);
     target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
   };
 
   const startCropDrag = (e: ReactPointerEvent, corner: 'nw' | 'ne' | 'sw' | 'se') => {
@@ -475,6 +492,8 @@ function StripPanel({
     target.setPointerCapture(e.pointerId);
     const rect = stage.getBoundingClientRect();
     const startCrop: [number, number, number, number] = [...(strip.crop ?? [0, 0, 1, 1])];
+    const startBands = strip.bands;
+    const startLadder = strip.ladder;
 
     const onMove = (ev: globalThis.PointerEvent) => {
       const nx = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
@@ -484,14 +503,16 @@ function StripPanel({
       if (corner.includes('e')) x1 = Math.max(x0 + 0.08, nx);
       if (corner.includes('n')) y0 = Math.min(y1 - 0.08, ny);
       if (corner.includes('s')) y1 = Math.max(y0 + 0.08, ny);
-      onChangeStrip({ crop: [x0, y0, x1, y1] });
+      onChangeStrip((s) => remapStripForCrop(s, startCrop, [x0, y0, x1, y1], startBands, startLadder));
     };
     const onUp = () => {
       target.removeEventListener('pointermove', onMove);
       target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
     };
     target.addEventListener('pointermove', onMove);
     target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
   };
 
   const hasAdjustments = Boolean(strip.invert || (strip.contrast ?? 0) !== 0 || (strip.brightness ?? 0) !== 0);
@@ -750,7 +771,7 @@ function StripPanel({
                   className="gc-res-float-btn"
                   aria-label="Reset crop"
                   title="Reset crop"
-                  onClick={() => onChangeStrip({ crop: undefined })}
+                  onClick={() => onChangeStrip((s) => remapStripForCrop(s, s.crop ?? [0, 0, 1, 1], undefined))}
                 >
                   <span>Reset</span>
                 </button>
@@ -781,6 +802,7 @@ function StripPanel({
                   registerImageEl(strip.id, el);
                 }}
                 src={resolved.url}
+                crossOrigin={/^https?:/i.test(resolved.url) ? 'anonymous' : undefined}
                 alt={strip.label || data.title || 'Gel or blot'}
                 className="gc-res-img-raw"
                 style={{ filter: cssFilterFor(strip) }}
@@ -808,6 +830,7 @@ function StripPanel({
                   registerImageEl(strip.id, el);
                 }}
                 src={resolved.url}
+                crossOrigin={/^https?:/i.test(resolved.url) ? 'anonymous' : undefined}
                 alt={strip.label || data.title || 'Gel or blot'}
                 className="gc-res-img-cropped"
                 style={{
@@ -1110,7 +1133,7 @@ async function exportResultPng(data: ResultData, imgMap: Map<string, HTMLImageEl
     ctx.textBaseline = 'middle';
     ctx.fillText(cond, leftW - 10, ry);
     data.lanes.forEach((lane, i) => {
-      const val = lane.conditions?.[cond] ?? (lane.isLadder ? '' : '−');
+      const val = condValue(lane, cond);
       if (!val) return;
       const lx = leftW + laneX(data.lanes, i) * stageW;
       ctx.textAlign = 'center';
@@ -1484,9 +1507,11 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
     const onUp = () => {
       target.removeEventListener('pointermove', onMove);
       target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
     };
     target.addEventListener('pointermove', onMove);
     target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
   };
 
   const linkLaneToStock = (lane: ResultLane, index: number) =>
@@ -1698,7 +1723,7 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
                             key={u}
                             type="button"
                             className={data.unit === u ? 'active' : ''}
-                            onClick={() => update((d) => ({ ...d, unit: u, kind: u === 'kDa' ? d.kind : 'gel' }))}
+                            onClick={() => update((d) => ({ ...d, unit: u }))}
                           >
                             {u}
                           </button>
@@ -1880,7 +1905,7 @@ export function ResultView({ node, updateAttributes, editor, getPos, deleteNode 
                     </div>
                     <div className="gc-res-cond-track">
                       {data.lanes.map((lane, i) => {
-                        const val = lane.conditions?.[cond] ?? (lane.isLadder ? '' : '−');
+                        const val = condValue(lane, cond);
                         return (
                           <button
                             key={lane.id}

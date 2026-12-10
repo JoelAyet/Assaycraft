@@ -1,4 +1,4 @@
-import { adjustFormula, isFormula, parseLiteral } from './formula';
+import { adjustFormula, isFormula, parseLiteral, remapFormulaRows } from './formula';
 import { cellName, parseRef } from './refs';
 
 /**
@@ -140,20 +140,33 @@ export function setCells(d: SheetData, updates: { r: number; c: number; v: strin
   return { ...grown, rows };
 }
 
-/** Sort data rows (not the header) by a column. Formulas are left untouched relative to their row. */
+/** Sort data rows (not the header) by a column, keeping row-relative formula references consistent. */
 export function sortByColumn(d: SheetData, col: number, dir: 1 | -1, display: string[][]): SheetData {
+  if (d.rows.length <= 2) return d;
   const [header, ...body] = d.rows.map((r, i) => ({ r, i, key: display[i]?.[col] ?? '' }));
+  const rankOf = (s: string): { kind: 0 | 1 | 2 | 3; num: number; text: string } => {
+    if (s.trim() === '') return { kind: 3, num: 0, text: '' };
+    const lit = parseLiteral(s);
+    if (typeof lit === 'number' && Number.isFinite(lit)) return { kind: 0, num: lit, text: s };
+    if (typeof lit === 'boolean') return { kind: 2, num: lit ? 1 : 0, text: s };
+    return { kind: 1, num: 0, text: s };
+  };
   body.sort((a, b) => {
-    const av = parseLiteral(a.key);
-    const bv = parseLiteral(b.key);
-    if (a.key === '' && b.key !== '') return 1;
-    if (b.key === '' && a.key !== '') return -1;
-    if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
-    return a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: 'base' }) * dir;
+    const ka = rankOf(a.key);
+    const kb = rankOf(b.key);
+    if (ka.kind === 3 && kb.kind === 3) return 0;
+    if (ka.kind === 3) return 1;
+    if (kb.kind === 3) return -1;
+    if (ka.kind !== kb.kind) return (ka.kind - kb.kind) * dir;
+    if (ka.kind === 0 || ka.kind === 2) return (ka.num - kb.num) * dir;
+    return ka.text.localeCompare(kb.text, undefined, { numeric: true, sensitivity: 'base' }) * dir;
   });
-  // Cell colors go with their rows.
-  const to = new Map(body.map((x, k) => [x.i, k + 1]));
-  return { ...d, rows: [header.r, ...body.map((x) => x.r)], colors: remapColors(d.colors, (r, c) => ({ r: to.get(r) ?? r, c })) };
+  // Cell colors and row-relative formulas follow the sorted row permutation.
+  const to = new Map<number, number>([[header.i, 0]]);
+  body.forEach((x, k) => to.set(x.i, k + 1));
+  const sortedRows = [header.r, ...body.map((x) => x.r)];
+  const rows = mapFormulas(sortedRows, (f) => remapFormulaRows(f, to));
+  return { ...d, rows, colors: remapColors(d.colors, (r, c) => ({ r: to.get(r) ?? r, c })) };
 }
 
 export function isNumericText(s: string): boolean {

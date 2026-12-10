@@ -8,86 +8,10 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
 import { ChevronLeft, HelpCircle, Plus, RotateCcw, Table2 } from 'lucide-react';
 import type { DocMeta } from '../notebook/model';
-import {
-  boxesPerDrawerOf,
-  capacity,
-  drawerSlots,
-  filled,
-  posName,
-  rackOf,
-  racksOfFreezer,
-  rowName,
-  type Box,
-  type Freezer,
-} from './freezers';
+import { boxesPerDrawerOf, capacity, drawerSlots, filled, posName, rackOf, racksOfFreezer, rowName, type Box, type Freezer } from './freezers';
 
-/** 3D cube with orbit arc — distinct from Box (2D cryo box) and Blocks (sub-templates). */
-export function View3DIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M12 3.5 17.5 6.7v6.4L12 16.3 6.5 13.1V6.7Z" />
-      <path d="M6.5 6.7 12 9.9l5.5-3.2" />
-      <path d="M12 9.9v6.4" />
-      <path d="M3.8 14.8C2.6 15.6 2 16.6 2 17.7 2 20.1 6.5 22 12 22c4.4 0 8.2-1.2 9.5-2.9" />
-      <path d="m19.2 17.2 2.6 1.9-2.9 1.3" />
-    </svg>
-  );
-}
-
-/** Tall 3-drawer freezer rack icon — distinct from 3D view and sub-templates. */
-export function FreezerRackIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <rect x="5" y="2.5" width="14" height="19" rx="2" />
-      <path d="M5 9h14" />
-      <path d="M5 15.2h14" />
-      <path d="M10 5.8h4" />
-      <path d="M10 12.1h4" />
-      <path d="M10 18.4h4" />
-    </svg>
-  );
-}
-
-/** 3-slider layout icon for custom racks, drawers & boxes per drawer. */
-export function FreezerDimsIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M4 6h10M18 6h2" />
-      <circle cx="16" cy="6" r="2" />
-      <path d="M4 12h4M12 12h8" />
-      <circle cx="10" cy="12" r="2" />
-      <path d="M4 18h12" />
-      <circle cx="18" cy="18" r="2" />
-    </svg>
-  );
-}
+import { FreezerDimsIcon, FreezerRackIcon, View3DIcon } from '../ui/scienceIcons';
+export { FreezerDimsIcon, FreezerRackIcon, View3DIcon };
 
 export type Stage3D = 'freezer' | 'rack' | 'drawer' | 'box';
 
@@ -125,11 +49,7 @@ function mat4Mul(a: Mat4, b: Mat4): Mat4 {
   const out = new Float32Array(16);
   for (let c = 0; c < 4; c++) {
     for (let r = 0; r < 4; r++) {
-      out[c * 4 + r] =
-        a[0 * 4 + r] * b[c * 4 + 0] +
-        a[1 * 4 + r] * b[c * 4 + 1] +
-        a[2 * 4 + r] * b[c * 4 + 2] +
-        a[3 * 4 + r] * b[c * 4 + 3];
+      out[c * 4 + r] = a[0 * 4 + r] * b[c * 4 + 0] + a[1 * 4 + r] * b[c * 4 + 1] + a[2 * 4 + r] * b[c * 4 + 2] + a[3 * 4 + r] * b[c * 4 + 3];
     }
   }
   return out;
@@ -389,6 +309,7 @@ void main() {
 
 interface GLMesh {
   vao: WebGLVertexArrayObject;
+  vbo: WebGLBuffer;
   count: number;
   mode: number;
 }
@@ -411,20 +332,73 @@ function makeMesh(gl: WebGL2RenderingContext, data: Float32Array<ArrayBuffer>, s
     gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 24);
   }
   gl.bindVertexArray(null);
-  return { vao, count: data.length / strideFloats, mode: drawMode };
+  return { vao, vbo, count: data.length / strideFloats, mode: drawMode };
 }
 
 function buildUnitBox(gl: WebGL2RenderingContext): { solid: GLMesh; edges: GLMesh } {
   // 6 faces, each 2 triangles, 8 floats per vertex: x,y,z, nx,ny,nz, u,v
   const faces: { n: Vec3; v: [Vec3, Vec3, Vec3, Vec3] }[] = [
-    { n: [0, 0, 1], v: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] },
-    { n: [0, 0, -1], v: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] },
-    { n: [0, 1, 0], v: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]] },
-    { n: [0, -1, 0], v: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]] },
-    { n: [1, 0, 0], v: [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]] },
-    { n: [-1, 0, 0], v: [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]] },
+    {
+      n: [0, 0, 1],
+      v: [
+        [-0.5, -0.5, 0.5],
+        [0.5, -0.5, 0.5],
+        [0.5, 0.5, 0.5],
+        [-0.5, 0.5, 0.5],
+      ],
+    },
+    {
+      n: [0, 0, -1],
+      v: [
+        [0.5, -0.5, -0.5],
+        [-0.5, -0.5, -0.5],
+        [-0.5, 0.5, -0.5],
+        [0.5, 0.5, -0.5],
+      ],
+    },
+    {
+      n: [0, 1, 0],
+      v: [
+        [-0.5, 0.5, 0.5],
+        [0.5, 0.5, 0.5],
+        [0.5, 0.5, -0.5],
+        [-0.5, 0.5, -0.5],
+      ],
+    },
+    {
+      n: [0, -1, 0],
+      v: [
+        [-0.5, -0.5, -0.5],
+        [0.5, -0.5, -0.5],
+        [0.5, -0.5, 0.5],
+        [-0.5, -0.5, 0.5],
+      ],
+    },
+    {
+      n: [1, 0, 0],
+      v: [
+        [0.5, -0.5, 0.5],
+        [0.5, -0.5, -0.5],
+        [0.5, 0.5, -0.5],
+        [0.5, 0.5, 0.5],
+      ],
+    },
+    {
+      n: [-1, 0, 0],
+      v: [
+        [-0.5, -0.5, -0.5],
+        [-0.5, -0.5, 0.5],
+        [-0.5, 0.5, 0.5],
+        [-0.5, 0.5, -0.5],
+      ],
+    },
   ];
-  const uvs: [number, number][] = [[0, 1], [1, 1], [1, 0], [0, 0]];
+  const uvs: [number, number][] = [
+    [0, 1],
+    [1, 1],
+    [1, 0],
+    [0, 0],
+  ];
   const out: number[] = [];
   for (const f of faces) {
     for (const i of [0, 1, 2, 0, 2, 3]) {
@@ -432,10 +406,29 @@ function buildUnitBox(gl: WebGL2RenderingContext): { solid: GLMesh; edges: GLMes
     }
   }
   const c: Vec3[] = [
-    [-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5],
-    [-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5],
+    [-0.5, -0.5, -0.5],
+    [0.5, -0.5, -0.5],
+    [0.5, 0.5, -0.5],
+    [-0.5, 0.5, -0.5],
+    [-0.5, -0.5, 0.5],
+    [0.5, -0.5, 0.5],
+    [0.5, 0.5, 0.5],
+    [-0.5, 0.5, 0.5],
   ];
-  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const pairs = [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
+    [4, 5],
+    [5, 6],
+    [6, 7],
+    [7, 4],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7],
+  ];
   const lines: number[] = [];
   for (const [a, b] of pairs) {
     lines.push(...c[a], 0, 1, 0, 0, 0, ...c[b], 0, 1, 0, 0, 0);
@@ -468,15 +461,59 @@ function buildRoundedBox(gl: WebGL2RenderingContext, radius = 0.085, steps = 5):
     const inner = 0.5 - radius;
     const su = axisSample(iu);
     const sv = axisSample(iv);
-    let bx = 0, by = 0, bz = 0, ox = 0, oy = 0, oz = 0;
-    if (face === 0) { bx = su.base; by = sv.base; bz = inner; ox = su.off; oy = sv.off; oz = 1; }
-    else if (face === 1) { bx = -su.base; by = sv.base; bz = -inner; ox = -su.off; oy = sv.off; oz = -1; }
-    else if (face === 2) { bx = su.base; by = inner; bz = -sv.base; ox = su.off; oy = 1; oz = -sv.off; }
-    else if (face === 3) { bx = su.base; by = -inner; bz = sv.base; ox = su.off; oy = -1; oz = sv.off; }
-    else if (face === 4) { bx = inner; by = sv.base; bz = -su.base; ox = 1; oy = sv.off; oz = -su.off; }
-    else { bx = -inner; by = sv.base; bz = su.base; ox = -1; oy = sv.off; oz = su.off; }
+    let bx = 0,
+      by = 0,
+      bz = 0,
+      ox = 0,
+      oy = 0,
+      oz = 0;
+    if (face === 0) {
+      bx = su.base;
+      by = sv.base;
+      bz = inner;
+      ox = su.off;
+      oy = sv.off;
+      oz = 1;
+    } else if (face === 1) {
+      bx = -su.base;
+      by = sv.base;
+      bz = -inner;
+      ox = -su.off;
+      oy = sv.off;
+      oz = -1;
+    } else if (face === 2) {
+      bx = su.base;
+      by = inner;
+      bz = -sv.base;
+      ox = su.off;
+      oy = 1;
+      oz = -sv.off;
+    } else if (face === 3) {
+      bx = su.base;
+      by = -inner;
+      bz = sv.base;
+      ox = su.off;
+      oy = -1;
+      oz = sv.off;
+    } else if (face === 4) {
+      bx = inner;
+      by = sv.base;
+      bz = -su.base;
+      ox = 1;
+      oy = sv.off;
+      oz = -su.off;
+    } else {
+      bx = -inner;
+      by = sv.base;
+      bz = su.base;
+      ox = -1;
+      oy = sv.off;
+      oz = su.off;
+    }
     const l = Math.hypot(ox, oy, oz) || 1;
-    const nx = ox / l, ny = oy / l, nz = oz / l;
+    const nx = ox / l,
+      ny = oy / l,
+      nz = oz / l;
     return { p: [bx + nx * radius, by + ny * radius, bz + nz * radius], norm: [nx, ny, nz] };
   };
 
@@ -503,8 +540,10 @@ function buildCylinder(gl: WebGL2RenderingContext, segs = 20): GLMesh {
   for (let i = 0; i < segs; i++) {
     const a0 = (i / segs) * Math.PI * 2;
     const a1 = ((i + 1) / segs) * Math.PI * 2;
-    const c0 = Math.cos(a0) * 0.5, s0 = Math.sin(a0) * 0.5;
-    const c1 = Math.cos(a1) * 0.5, s1 = Math.sin(a1) * 0.5;
+    const c0 = Math.cos(a0) * 0.5,
+      s0 = Math.sin(a0) * 0.5;
+    const c1 = Math.cos(a1) * 0.5,
+      s1 = Math.sin(a1) * 0.5;
     const n0: Vec3 = [Math.cos(a0), 0, Math.sin(a0)];
     const n1: Vec3 = [Math.cos(a1), 0, Math.sin(a1)];
     // Side quad
@@ -527,16 +566,60 @@ function buildFloorDisc(gl: WebGL2RenderingContext, segs = 80): { disc: GLMesh; 
   for (let i = 0; i < segs; i++) {
     const a0 = (i / segs) * Math.PI * 2;
     const a1 = ((i + 1) / segs) * Math.PI * 2;
-    const x0 = Math.cos(a0), z0 = Math.sin(a0);
-    const x1 = Math.cos(a1), z1 = Math.sin(a1);
+    const x0 = Math.cos(a0),
+      z0 = Math.sin(a0);
+    const x1 = Math.cos(a1),
+      z1 = Math.sin(a1);
     tris.push(0, 0, 0, 0, 1, 0, 0.5, 0.5, x0 * rInner, 0, z0 * rInner, 0, 1, 0, 0, 0, x1 * rInner, 0, z1 * rInner, 0, 1, 0, 1, 0);
     rim.push(
-      x0 * rInner, 0.002, z0 * rInner, 0, 1, 0, 0, 0,
-      x0 * rOuter, 0.002, z0 * rOuter, 0, 1, 0, 0, 0,
-      x1 * rOuter, 0.002, z1 * rOuter, 0, 1, 0, 0, 0,
-      x0 * rInner, 0.002, z0 * rInner, 0, 1, 0, 0, 0,
-      x1 * rOuter, 0.002, z1 * rOuter, 0, 1, 0, 0, 0,
-      x1 * rInner, 0.002, z1 * rInner, 0, 1, 0, 0, 0,
+      x0 * rInner,
+      0.002,
+      z0 * rInner,
+      0,
+      1,
+      0,
+      0,
+      0,
+      x0 * rOuter,
+      0.002,
+      z0 * rOuter,
+      0,
+      1,
+      0,
+      0,
+      0,
+      x1 * rOuter,
+      0.002,
+      z1 * rOuter,
+      0,
+      1,
+      0,
+      0,
+      0,
+      x0 * rInner,
+      0.002,
+      z0 * rInner,
+      0,
+      1,
+      0,
+      0,
+      0,
+      x1 * rOuter,
+      0.002,
+      z1 * rOuter,
+      0,
+      1,
+      0,
+      0,
+      0,
+      x1 * rInner,
+      0.002,
+      z1 * rInner,
+      0,
+      1,
+      0,
+      0,
+      0,
     );
   }
   return {
@@ -548,12 +631,8 @@ function buildFloorDisc(gl: WebGL2RenderingContext, segs = 80): { disc: GLMesh; 
 /** Unit quad [-0.5, 0.5]^2 facing +Z at z = 0. */
 function buildQuadZ(gl: WebGL2RenderingContext): GLMesh {
   const d = new Float32Array([
-    -0.5, -0.5, 0, 0, 0, 1, 0, 1,
-     0.5, -0.5, 0, 0, 0, 1, 1, 1,
-     0.5,  0.5, 0, 0, 0, 1, 1, 0,
-    -0.5, -0.5, 0, 0, 0, 1, 0, 1,
-     0.5,  0.5, 0, 0, 0, 1, 1, 0,
-    -0.5,  0.5, 0, 0, 0, 1, 0, 0,
+    -0.5, -0.5, 0, 0, 0, 1, 0, 1, 0.5, -0.5, 0, 0, 0, 1, 1, 1, 0.5, 0.5, 0, 0, 0, 1, 1, 0, -0.5, -0.5, 0, 0, 0, 1, 0, 1, 0.5, 0.5, 0, 0, 0, 1, 1, 0,
+    -0.5, 0.5, 0, 0, 0, 1, 0, 0,
   ]);
   return makeMesh(gl, d, 8, gl.TRIANGLES);
 }
@@ -731,8 +810,16 @@ function makeFrostCanvas(): HTMLCanvasElement {
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
   ctx.lineWidth = 3;
   const seeds = [
-    [90, 95, 36], [240, 75, 28], [410, 110, 40], [150, 220, 44], [330, 240, 34],
-    [80, 360, 32], [235, 390, 42], [415, 370, 36], [295, 135, 24], [140, 455, 26],
+    [90, 95, 36],
+    [240, 75, 28],
+    [410, 110, 40],
+    [150, 220, 44],
+    [330, 240, 34],
+    [80, 360, 32],
+    [235, 390, 42],
+    [415, 370, 36],
+    [295, 135, 24],
+    [140, 455, 26],
   ];
   for (const [cx, cy, r] of seeds) {
     for (let k = 0; k < 6; k++) {
@@ -944,10 +1031,7 @@ export function VirtualFreezer3D({
 
   const unitBoxes = useMemo(() => boxes.filter((b) => b.freezer === activeFreezer.id), [boxes, activeFreezer.id]);
   const rackCount = useMemo(() => Math.max(racksOfFreezer(activeFreezer), ...unitBoxes.map(rackOf)), [activeFreezer, unitBoxes]);
-  const boxesPerDrawer = useMemo(
-    () => Math.max(boxesPerDrawerOf(activeFreezer), ...unitBoxes.map((b) => b.depth ?? 0)),
-    [activeFreezer, unitBoxes],
-  );
+  const boxesPerDrawer = useMemo(() => Math.max(boxesPerDrawerOf(activeFreezer), ...unitBoxes.map((b) => b.depth ?? 0)), [activeFreezer, unitBoxes]);
 
   // Latest props ref so the animation loop never restarts or loses WebGL context
   const stateRef = useRef({
@@ -993,7 +1077,7 @@ export function VirtualFreezer3D({
     pitchOffset: 0,
     zoomScale: 1,
     camYaw: -0.68,
-    camPitch: 0.40,
+    camPitch: 0.4,
     camDist: 7.45,
     targetX: 0.12,
     targetY: 1.18,
@@ -1089,7 +1173,17 @@ export function VirtualFreezer3D({
     const getTex = (key: string, make: () => HTMLCanvasElement): WebGLTexture => {
       let t = texCache.get(key);
       if (!t) {
-        t = createTextureFromCanvas(gl, make());
+        if (key.startsWith('lidcard:')) {
+          for (const [k, old] of texCache) {
+            if (k.startsWith('lidcard:')) {
+              gl.deleteTexture(old);
+              texCache.delete(k);
+            }
+          }
+        }
+        const canvas = make();
+        t = createTextureFromCanvas(gl, canvas);
+        canvas.width = canvas.height = 0;
         texCache.set(key, t);
       }
       return t;
@@ -1184,11 +1278,11 @@ export function VirtualFreezer3D({
       anim.cssH = cssH;
 
       const isDark = document.documentElement.dataset.theme === 'dark';
-      const outlineInk: [number, number, number, number] = isDark ? [0.06, 0.09, 0.13, 1] : [0.11, 0.15, 0.20, 1];
+      const outlineInk: [number, number, number, number] = isDark ? [0.06, 0.09, 0.13, 1] : [0.11, 0.15, 0.2, 1];
 
       // ── Camera target & spherical orbit damping ──
       let goalYaw = -0.68;
-      let goalPitch = 0.40;
+      let goalPitch = 0.4;
       let goalDist = 7.45;
       let goalTX = 0.12;
       let goalTY = 1.18;
@@ -1203,7 +1297,7 @@ export function VirtualFreezer3D({
         goalTZ = -0.22;
       } else if (st.rackOnly) {
         goalYaw = -0.64;
-        goalPitch = 0.40;
+        goalPitch = 0.4;
         goalDist = 5.95;
         goalTX = 0;
         goalTY = 1.22;
@@ -1217,7 +1311,7 @@ export function VirtualFreezer3D({
         goalTZ = 0.62;
       } else if (st.stage === 'rack') {
         goalYaw = -0.68;
-        goalPitch = 0.40;
+        goalPitch = 0.4;
         goalDist = 7.45;
         goalTX = 0.12;
         goalTY = 1.18;
@@ -1226,7 +1320,7 @@ export function VirtualFreezer3D({
         // Freezer stage
         goalYaw = -0.56;
         goalPitch = 0.36;
-        goalDist = 7.10;
+        goalDist = 7.1;
         goalTX = 0.08;
         goalTY = 1.24;
         goalTZ = -0.25;
@@ -1237,7 +1331,7 @@ export function VirtualFreezer3D({
       if (cssW < 620) goalDist *= 1.18;
 
       const nextYaw = damp(anim.camYaw, goalYaw + anim.yawOffset, 12, dt);
-      const nextPitch = damp(anim.camPitch, Math.min(1.28, Math.max(0.10, goalPitch + anim.pitchOffset)), 12, dt);
+      const nextPitch = damp(anim.camPitch, Math.min(1.28, Math.max(0.1, goalPitch + anim.pitchOffset)), 12, dt);
       const nextDist = damp(anim.camDist, goalDist * anim.zoomScale, 12, dt);
       const nextTX = damp(anim.targetX, goalTX, 11, dt);
       const nextTY = damp(anim.targetY, goalTY, 11, dt);
@@ -1247,7 +1341,7 @@ export function VirtualFreezer3D({
 
       let moving =
         Math.abs(nextYaw - (goalYaw + anim.yawOffset)) > 0.0008 ||
-        Math.abs(nextPitch - Math.min(1.28, Math.max(0.10, goalPitch + anim.pitchOffset))) > 0.0008 ||
+        Math.abs(nextPitch - Math.min(1.28, Math.max(0.1, goalPitch + anim.pitchOffset))) > 0.0008 ||
         Math.abs(nextDist - goalDist * anim.zoomScale) > 0.001 ||
         Math.abs(nextTX - goalTX) > 0.001 ||
         Math.abs(nextTY - goalTY) > 0.001 ||
@@ -1314,7 +1408,7 @@ export function VirtualFreezer3D({
         const baseH = 0.36;
         const floorY = 0.06;
 
-        const boxBlue: [number, number, number, number] = [0.36, 0.61, 0.90, 1];
+        const boxBlue: [number, number, number, number] = [0.36, 0.61, 0.9, 1];
         const boxEdge: [number, number, number, number] = [0.18, 0.36, 0.62, 1];
 
         // Bottom plate + white well floor
@@ -1352,16 +1446,7 @@ export function VirtualFreezer3D({
             const isHov = anim.hoverKey === `well:${pos}`;
 
             if (isSel || isHov) {
-              drawBoxWithEdges(
-                wx,
-                floorY + 0.024,
-                wz,
-                cell * 0.86,
-                0.024,
-                cell * 0.86,
-                isSel ? [0.15, 0.48, 0.96, 1] : [0.58, 0.78, 0.99, 1],
-                null,
-              );
+              drawBoxWithEdges(wx, floorY + 0.024, wz, cell * 0.86, 0.024, cell * 0.86, isSel ? [0.15, 0.48, 0.96, 1] : [0.58, 0.78, 0.99, 1], null);
             }
 
             if (slot) {
@@ -1374,23 +1459,12 @@ export function VirtualFreezer3D({
               // Frosted polypropylene vial body
               drawMesh(cylinder, mat4TRS(wx, floorY + tubeH / 2 + lift, wz, tubeR, tubeH, tubeR), [0.91, 0.95, 0.99, 1], { metallic: 0.2 });
               // Colored screw cap
-              drawMesh(
-                cylinder,
-                mat4TRS(wx, floorY + tubeH + 0.045 + lift, wz, tubeR * 1.12, 0.085, tubeR * 1.12),
-                capCol,
-                { metallic: 0.35 },
-              );
+              drawMesh(cylinder, mat4TRS(wx, floorY + tubeH + 0.045 + lift, wz, tubeR * 1.12, 0.085, tubeR * 1.12), capCol, { metallic: 0.35 });
               // White top sticker dot
-              drawMesh(
-                cylinder,
-                mat4TRS(wx, floorY + tubeH + 0.09 + lift, wz, tubeR * 0.66, 0.008, tubeR * 0.66),
-                [0.98, 0.99, 1, 1],
-              );
+              drawMesh(cylinder, mat4TRS(wx, floorY + tubeH + 0.09 + lift, wz, tubeR * 0.66, 0.008, tubeR * 0.66), [0.98, 0.99, 1, 1]);
             }
 
-            const itemName = slot && !slot.owner
-              ? (st.docs[slot.path]?.stockItems?.find((s) => s.id === slot.id)?.name ?? '')
-              : '';
+            const itemName = slot && !slot.owner ? (st.docs[slot.path]?.stockItems?.find((s) => s.id === slot.id)?.name ?? '') : '';
             const hint = !slot
               ? `${pos} · Free — click to select${!st.readOnly ? ', double-click to put a stock' : ''}`
               : slot.owner
@@ -1462,8 +1536,8 @@ export function VirtualFreezer3D({
 
         const rackW = 0.43;
         const rackGap = 0.035;
-        const rackLen = Math.min(2.40, Math.max(0.96, 0.415 * bpd));
-        const drawerH = Math.min(0.37, 1.50 / shelves);
+        const rackLen = Math.min(2.4, Math.max(0.96, 0.415 * bpd));
+        const drawerH = Math.min(0.37, 1.5 / shelves);
         const headerH = 0.15;
         const rackH = shelves * drawerH + headerH + 0.05;
 
@@ -1517,7 +1591,11 @@ export function VirtualFreezer3D({
           // Left, Right, Top, Bottom-deck, Back insulated walls (leaving doorway z=0 hollow!)
           drawMesh(roundedBox, mat4TRS(-(cavW / 2 + wallT / 2), bodyMidY, -fzD / 2, wallT, bodyH, fzD), bodyWhite);
           drawMesh(roundedBox, mat4TRS(cavW / 2 + wallT / 2, bodyMidY, -fzD / 2, wallT, bodyH, fzD), bodyWhite);
-          drawMesh(roundedBox, mat4TRS(0, cavBottomY + cavH + (bodyH - (cavBottomY - 0.525 + cavH)) / 2, -fzD / 2, fzW, bodyH - (cavBottomY - 0.525 + cavH), fzD), bodyWhite);
+          drawMesh(
+            roundedBox,
+            mat4TRS(0, cavBottomY + cavH + (bodyH - (cavBottomY - 0.525 + cavH)) / 2, -fzD / 2, fzW, bodyH - (cavBottomY - 0.525 + cavH), fzD),
+            bodyWhite,
+          );
           drawBoxWithEdges(0, 0.525 + (cavBottomY - 0.525) / 2, -fzD / 2, cavW + 0.04, cavBottomY - 0.525, fzD, bodyWhite, null);
           drawMesh(roundedBox, mat4TRS(0, bodyMidY, -fzD + wallT / 2, fzW, bodyH, wallT), bodyWhite);
 
@@ -1525,13 +1603,19 @@ export function VirtualFreezer3D({
           drawMesh(quadZ, mat4TRS(0, cavBottomY + cavH / 2, -cavD + 0.01, cavW, cavH, 1), [1, 1, 1, 1], { tex: frostTex });
           drawMesh(
             quadZ,
-            mat4Mul(mat4Translate(cavW / 2 - 0.005, cavBottomY + cavH / 2, -cavD / 2), mat4Mul(mat4RotateY(-Math.PI / 2), mat4TRS(0, 0, 0, cavD, cavH, 1))),
+            mat4Mul(
+              mat4Translate(cavW / 2 - 0.005, cavBottomY + cavH / 2, -cavD / 2),
+              mat4Mul(mat4RotateY(-Math.PI / 2), mat4TRS(0, 0, 0, cavD, cavH, 1)),
+            ),
             [1, 1, 1, 1],
             { tex: frostTex },
           );
           drawMesh(
             quadZ,
-            mat4Mul(mat4Translate(-cavW / 2 + 0.005, cavBottomY + cavH / 2, -cavD / 2), mat4Mul(mat4RotateY(Math.PI / 2), mat4TRS(0, 0, 0, cavD, cavH, 1))),
+            mat4Mul(
+              mat4Translate(-cavW / 2 + 0.005, cavBottomY + cavH / 2, -cavD / 2),
+              mat4Mul(mat4RotateY(Math.PI / 2), mat4TRS(0, 0, 0, cavD, cavH, 1)),
+            ),
             [1, 1, 1, 1],
             { tex: frostTex },
           );
@@ -1587,7 +1671,11 @@ export function VirtualFreezer3D({
             [cartX + cartW * 0.44, cartZ + cartD * 0.44],
           ]) {
             drawBoxWithEdges(lx, 0.54, lz, 0.032, 0.98, 0.032, [0.78, 0.82, 0.87, 1], null, 0.5);
-            drawMesh(cylinder, mat4Mul(mat4Translate(lx, 0.035, lz), mat4Mul(mat4RotateZ(Math.PI / 2), mat4TRS(0, 0, 0, 0.065, 0.03, 0.065))), wheelCol);
+            drawMesh(
+              cylinder,
+              mat4Mul(mat4Translate(lx, 0.035, lz), mat4Mul(mat4RotateZ(Math.PI / 2), mat4TRS(0, 0, 0, 0.065, 0.03, 0.065))),
+              wheelCol,
+            );
           }
 
           // Floating dark "-80 °C freezer" callout pill
@@ -1600,11 +1688,11 @@ export function VirtualFreezer3D({
         }
 
         // ── 6. Side-by-Side Sliding Stainless-Steel Racks & Telescoping Drawers ──
-        const steelCol: [number, number, number, number] = [0.80, 0.83, 0.87, 1];
+        const steelCol: [number, number, number, number] = [0.8, 0.83, 0.87, 1];
         const steelDark: [number, number, number, number] = [0.68, 0.72, 0.78, 1];
-        const steelEdge: [number, number, number, number] = [0.50, 0.55, 0.62, 1];
-        const boxBlue: [number, number, number, number] = [0.36, 0.61, 0.90, 1];
-        const boxEdge: [number, number, number, number] = [0.20, 0.39, 0.66, 1];
+        const steelEdge: [number, number, number, number] = [0.5, 0.55, 0.62, 1];
+        const boxBlue: [number, number, number, number] = [0.36, 0.61, 0.9, 1];
+        const boxEdge: [number, number, number, number] = [0.2, 0.39, 0.66, 1];
 
         for (let r = 1; r <= numRacks; r++) {
           if (st.rackOnly && r !== st.openRack) continue;
@@ -1614,9 +1702,7 @@ export function VirtualFreezer3D({
           anim.rackPull[r] = damp(anim.rackPull[r] ?? 0, targetRackPull, 10, dt);
           if (Math.abs(anim.rackPull[r] - targetRackPull) > 0.001) moving = true;
 
-          const rx = st.rackOnly
-            ? 0
-            : -cavW / 2 + 0.03 + rackGap * r + rackW * (r - 0.5);
+          const rx = st.rackOnly ? 0 : -cavW / 2 + 0.03 + rackGap * r + rackW * (r - 0.5);
           // zBack goes from -cavD + 0.08 inside cavity to +0.02 when pulled completely out
           const zBack = (-rackLen - 0.03) * (1 - anim.rackPull[r]) + 0.02 * anim.rackPull[r];
           const zFront = zBack + rackLen;
@@ -1645,7 +1731,7 @@ export function VirtualFreezer3D({
 
           // Top front "Rack r" yellow label header & wire handle
           const headY = rackBaseY + shelves * drawerH + headerH / 2 + 0.02;
-          drawBoxWithEdges(rx, headY, zFront - 0.014, rackW, headerH, 0.028, rackHov ? [0.86, 0.90, 0.96, 1] : steelCol, steelEdge, 0.6);
+          drawBoxWithEdges(rx, headY, zFront - 0.014, rackW, headerH, 0.028, rackHov ? [0.86, 0.9, 0.96, 1] : steelCol, steelEdge, 0.6);
           const rackTex = getTex(`rack:${r}:${isRackOut ? 1 : 0}`, () => makeRackLabelCanvas(`Rack ${r}`, isRackOut));
           drawMesh(quadZ, mat4TRS(rx, headY, zFront + 0.002, rackW * 0.86, headerH * 0.76, 1), [1, 1, 1, 1], { tex: rackTex });
           drawWireHandle(rx, rackBaseY + shelves * drawerH + headerH + 0.032, zFront - 0.09, rackW * 0.46, 0.065);
@@ -1709,25 +1795,13 @@ export function VirtualFreezer3D({
 
             // Drawer front faceplate + yellow label + lower wire handle
             const faceY = dyBottom + dFaceH / 2;
-            drawBoxWithEdges(
-              rx,
-              faceY,
-              dzFront - 0.012,
-              rackW - 0.018,
-              dFaceH,
-              0.024,
-              drawerHov ? [0.87, 0.91, 0.97, 1] : steelCol,
-              steelEdge,
-              0.6,
-            );
+            drawBoxWithEdges(rx, faceY, dzFront - 0.012, rackW - 0.018, dFaceH, 0.024, drawerHov ? [0.87, 0.91, 0.97, 1] : steelCol, steelEdge, 0.6);
 
             const dBoxes = rackBoxes.filter((b) => b.shelf === d);
             const slots = drawerSlots(dBoxes, bpd);
             const activeSlot = st.activeBox ? slots.findIndex((b) => b?.id === st.activeBox?.id) : -1;
             const occSig = slots.map((b) => (b ? '1' : '0')).join('');
-            const dTex = getTex(`drawer:${d}:${occSig}:${activeSlot}`, () =>
-              makeDrawerLabelCanvas(d, slots.map(Boolean), activeSlot),
-            );
+            const dTex = getTex(`drawer:${d}:${occSig}:${activeSlot}`, () => makeDrawerLabelCanvas(d, slots.map(Boolean), activeSlot));
             drawMesh(quadZ, mat4TRS(rx, faceY + dFaceH * 0.08, dzFront + 0.002, (rackW - 0.03) * 0.85, dFaceH * 0.62, 1), [1, 1, 1, 1], {
               tex: dTex,
             });
@@ -1779,7 +1853,10 @@ export function VirtualFreezer3D({
                   const topTex = getTex(`boxtop:${b.id}:${b.name}:${b.rows}x${b.cols}`, () => makeCryoBoxTopCanvas(b.name, b.rows, b.cols));
                   drawMesh(
                     quadZ,
-                    mat4Mul(mat4Translate(rx, by + bh / 2 + 0.002 + lift, bz), mat4Mul(mat4RotateX(-Math.PI / 2), mat4TRS(0, 0, 0, bw * 0.96, bd * 0.96, 1))),
+                    mat4Mul(
+                      mat4Translate(rx, by + bh / 2 + 0.002 + lift, bz),
+                      mat4Mul(mat4RotateX(-Math.PI / 2), mat4TRS(0, 0, 0, bw * 0.96, bd * 0.96, 1)),
+                    ),
                     [1, 1, 1, 1],
                     { tex: topTex },
                   );
@@ -1790,7 +1867,10 @@ export function VirtualFreezer3D({
                   const sideTex = getTex(`boxside:${b.id}:${b.name}:${taken}/${cap}`, () => makeCryoBoxSideCanvas(b.name, taken, cap));
                   drawMesh(
                     quadZ,
-                    mat4Mul(mat4Translate(rx - bw / 2 - 0.002, by + lift, bz), mat4Mul(mat4RotateY(-Math.PI / 2), mat4TRS(0, 0, 0, bd * 0.92, bh * 0.84, 1))),
+                    mat4Mul(
+                      mat4Translate(rx - bw / 2 - 0.002, by + lift, bz),
+                      mat4Mul(mat4RotateY(-Math.PI / 2), mat4TRS(0, 0, 0, bd * 0.92, bh * 0.84, 1)),
+                    ),
                     [1, 1, 1, 1],
                     { tex: sideTex },
                   );
@@ -1810,17 +1890,8 @@ export function VirtualFreezer3D({
                   const slotHov = anim.hoverKey === `slot:${r}:${d}:${si + 1}`;
                   transparentQueue.push(() => {
                     const gm = mat4TRS(rx, by * 0.99, bz, bw * 0.96, bh * 0.88, bd * 0.94);
-                    drawMesh(
-                      unitBox.solid,
-                      gm,
-                      slotHov ? [0.38, 0.68, 0.98, 0.34] : [0.92, 0.96, 1.0, 0.16],
-                    );
-                    drawMesh(
-                      unitBox.edges,
-                      gm,
-                      slotHov ? [0.15, 0.48, 0.94, 0.85] : [0.75, 0.82, 0.90, 0.42],
-                      { mode: 2 },
-                    );
+                    drawMesh(unitBox.solid, gm, slotHov ? [0.38, 0.68, 0.98, 0.34] : [0.92, 0.96, 1.0, 0.16]);
+                    drawMesh(unitBox.edges, gm, slotHov ? [0.15, 0.48, 0.94, 0.85] : [0.75, 0.82, 0.9, 0.42], { mode: 2 });
                   });
                   if (isDrawerOut && !st.readOnly) {
                     hits.push({
@@ -1929,6 +2000,10 @@ export function VirtualFreezer3D({
       mo.disconnect();
       for (const tex of texCache.values()) gl.deleteTexture(tex);
       texCache.clear();
+      for (const mesh of [unitBox.solid, unitBox.edges, roundedBox, cylinder, floor.disc, floor.rim, quadZ]) {
+        gl.deleteVertexArray(mesh.vao);
+        gl.deleteBuffer(mesh.vbo);
+      }
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
@@ -2185,8 +2260,9 @@ export function VirtualFreezer3D({
         <div className="gc-vf3d-help">
           <strong>3D Virtual Freezer</strong>
           <span>
-            1. Click a <b>Rack</b> inside the freezer to slide it out. 2. Click a <b>Drawer</b> to pull it out. 3. Click a blue{' '}
-            <b>Cryo Box</b> to flip open its lid (or click an empty slot to add a box). 4. Click any <b>well or tube</b> to inspect or place a stock. Drag anywhere to orbit.
+            1. Click a <b>Rack</b> inside the freezer to slide it out. 2. Click a <b>Drawer</b> to pull it out. 3. Click a blue <b>Cryo Box</b> to
+            flip open its lid (or click an empty slot to add a box). 4. Click any <b>well or tube</b> to inspect or place a stock. Drag anywhere to
+            orbit.
           </span>
         </div>
       )}

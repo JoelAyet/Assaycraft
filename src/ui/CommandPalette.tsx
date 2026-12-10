@@ -25,7 +25,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { syncSupported } from '../sync/manager';
-import { BUILTIN_EXPERIMENTS_BOARD, navigate, setState, useNotebook } from '../notebook/store';
+import { BUILTIN_EXPERIMENTS_BOARD, navigate, openPeek, setState, useNotebook } from '../notebook/store';
 import { boardCards, cardNoun, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
 import { startTour } from './Tour';
 import { openWhatsNew } from './WhatsNew';
@@ -37,6 +37,7 @@ import { dirname } from '../lib/path';
 import { refFromMeta, shortCitation } from '../literature/model';
 import { openPaperDialog } from '../literature/PaperDialog';
 import { snippetAround } from '../notebook/text';
+import { useModalFocus } from './overlay';
 
 /** Where a doc is, under its title: its folder, or for a paper its citation and journal. */
 function whereOf(d: DocMeta): string {
@@ -92,7 +93,7 @@ function iconFor(d: DocMeta) {
 }
 
 function openDoc(d: DocMeta) {
-  if (d.kind === 'card') setState({ peek: d.path });
+  if (d.kind === 'card') openPeek(d.path);
   else if (d.kind === 'board') navigate({ name: 'board', path: dirname(d.path) });
   else if (d.kind === 'stocks') navigate({ name: 'stocks', path: d.path });
   else navigate({ name: 'doc', path: d.path });
@@ -103,6 +104,9 @@ function Palette({ close }: { close: () => void }) {
   const [q, setQ] = useState('');
   const [index, setIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useModalFocus(backdropRef, boxRef);
   const boards = Object.values(docs).filter((d) => d.kind === 'board');
 
   const actions: Result[] = useMemo(
@@ -260,22 +264,25 @@ function Palette({ close }: { close: () => void }) {
       }
     }
     stockHits.sort((a, b) => b.score - a.score);
-    const docResults = scored.slice(0, 30).map(({ d, snip }) => ({
-      key: d.path,
-      icon: iconFor(d),
-      title: (
-        <>
-          {d.id && (d.kind === 'entry' || d.kind === 'card' || d.kind === 'protocol' || d.kind === 'reference') ? (
-            <span className="id-chip">{highlight(d.id, terms[0])}</span>
-          ) : (
-            d.kind === 'entry' && <span className="id-chip is-planned">{unnumberedEntryLabel(d)}</span>
-          )}
-          <span className="gc-pal-text-main">{highlight(d.title, terms[0])}</span>
-        </>
-      ),
-      sub: snip ? <span>{highlight(snip, terms[terms.length - 1])}</span> : whereOf(d),
-      run: () => openDoc(d),
-    }));
+    const docResults = scored.slice(0, 30).map(({ d, snip }) => {
+      const hasId = d.kind === 'entry' || d.kind === 'card' || d.kind === 'protocol' || d.kind === 'reference';
+      return {
+        key: d.path,
+        icon: iconFor(d),
+        title: (
+          <>
+            {d.id && hasId ? (
+              <span className="id-chip">{highlight(d.id, terms[0])}</span>
+            ) : (
+              d.kind === 'entry' && !d.id && <span className="id-chip is-planned">{highlight(unnumberedEntryLabel(d), terms[0])}</span>
+            )}
+            <span className="gc-pal-text-main">{highlight(d.title, terms[0])}</span>
+          </>
+        ),
+        sub: snip ? <span>{highlight(snip, terms[terms.length - 1])}</span> : whereOf(d),
+        run: () => openDoc(d),
+      };
+    });
     const actionResults = actions.filter((a) => terms.every((t) => String(a.title).toLowerCase().includes(t)));
     // Stocks that match by ID or name come first; matches deeper in a stock follow the docs.
     const strong = stockHits.filter((h) => h.score >= 20).slice(0, 12);
@@ -296,12 +303,36 @@ function Palette({ close }: { close: () => void }) {
 
   return createPortal(
     <div
+      ref={backdropRef}
       className="dialog-backdrop gc-palette-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="gc-palette" role="dialog" aria-label="Search">
+      <div
+        ref={boxRef}
+        tabIndex={-1}
+        className="gc-palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search"
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setIndex((i) => Math.max(0, Math.min(results.length - 1, i + 1)));
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setIndex((i) => Math.max(0, i - 1));
+          } else if (e.key === 'Enter') {
+            if (e.target instanceof HTMLButtonElement) return;
+            e.preventDefault();
+            run(results[index]);
+          } else if (e.key === 'Escape') {
+            e.stopPropagation();
+            close();
+          }
+        }}
+      >
         <div className="gc-pal-input">
           <Search />
           <input
@@ -309,18 +340,6 @@ function Palette({ close }: { close: () => void }) {
             placeholder="Search entries, protocols, templates, tasks… or type a command"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setIndex((i) => Math.min(results.length - 1, i + 1));
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setIndex((i) => Math.max(0, i - 1));
-              } else if (e.key === 'Enter') {
-                e.preventDefault();
-                run(results[index]);
-              } else if (e.key === 'Escape') close();
-            }}
           />
           {/* Also a button: clicking it closes the search, as Esc does. */}
           <button type="button" className="gc-pal-esc" aria-label="Close search" title="Close search (Esc)" onClick={close}>

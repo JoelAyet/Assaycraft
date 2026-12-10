@@ -130,7 +130,7 @@ export async function relinkFolderVault(nb: KnownNotebook): Promise<Vault> {
   if (!window.showDirectoryPicker) throw new Error('This browser cannot open local folders. Use Chrome or Edge, or browser storage.');
   const handle = await window.showDirectoryPicker({ id: 'genecraft-notebook', mode: 'readwrite' });
   if (!(await ensurePermission(handle, true))) throw new Error('Permission to edit the folder was not granted.');
-  await saveKnownNotebook({ ...nb, kind: 'folder', name: handle.name, lastOpened: Date.now(), handle });
+  await updateKnownNotebook(nb.id, (cur) => ({ ...cur, kind: 'folder', name: handle.name, lastOpened: Date.now(), handle }));
   return new HandleVault(handle, nb.id, 'folder');
 }
 
@@ -162,18 +162,16 @@ export async function reopenNotebook(nb: KnownNotebook, request: boolean): Promi
   if (nb.kind === 'browser') {
     keepBrowserStorage();
     const vault = await IdbVault.open(nb.id, nb.name);
-    await saveKnownNotebook({ ...nb, lastOpened: Date.now() });
+    await updateKnownNotebook(nb.id, (cur) => ({ ...cur, lastOpened: Date.now() }));
     return vault;
   }
   if (!nb.handle) return null;
   if (!(await ensurePermission(nb.handle, request))) return null;
   if (nb.handle.entries) await nb.handle.entries().next();
-  await saveKnownNotebook({ ...nb, lastOpened: Date.now() });
+  await updateKnownNotebook(nb.id, (cur) => ({ ...cur, lastOpened: Date.now() }));
   return new HandleVault(nb.handle, nb.id, 'folder');
 }
 
 export async function renameKnownNotebook(id: string, name: string) {
-  const all = await listKnownNotebooks();
-  const nb = all.find((n) => n.id === id);
-  if (nb) await saveKnownNotebook({ ...nb, name });
+  await updateKnownNotebook(id, (nb) => ({ ...nb, name }));
 }

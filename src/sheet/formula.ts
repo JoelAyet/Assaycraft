@@ -364,14 +364,20 @@ function compare(a: Scalar, b: Scalar): number {
 }
 
 function roundTo(x: number, digits: number, mode: 'half' | 'up' | 'down'): number {
+  if (x === 0 || !Number.isFinite(x)) return x;
   const d = Math.trunc(digits);
   const sign = x < 0 ? -1 : 1;
   const abs = Math.abs(x);
   const f = mode === 'half' ? Math.round : mode === 'up' ? Math.ceil : Math.floor;
-  // Shift by exponent notation to avoid binary rounding surprises (1.005 → 1.01)
-  const shifted = Number(`${abs}e${d}`);
-  const v = Number.isFinite(shifted) ? Number(`${f(Number(shifted.toPrecision(15)))}e${-d}`) : abs;
-  return sign * v;
+  // Shift via decomposed decimal exponent so scientific-notation numbers (<1e-6 or >=1e21) never become NaN
+  const [m, e] = abs.toExponential().split('e');
+  const shifted = Number(`${m}e${Number(e) + d}`);
+  if (!Number.isFinite(shifted)) return x;
+  const rounded = f(Number(shifted.toPrecision(15)));
+  if (rounded === 0) return 0;
+  const [rm, re] = rounded.toExponential().split('e');
+  const res = Number(`${rm}e${Number(re) - d}`);
+  return sign * (Number.isFinite(res) ? res : abs);
 }
 
 // ───────────────────────────── Functions ─────────────────────────────
@@ -979,6 +985,43 @@ export function adjustFormula(formula: string, axis: 'row' | 'col', at: number, 
     if (delta > 0) emit(t.s, t.e, formatRef(set(a, idx >= at ? idx + n : idx)));
     else if (idx >= at && idx < end) emit(t.s, t.e, '#REF!');
     else emit(t.s, t.e, formatRef(set(a, idx >= end ? idx - n : idx)));
+  }
+  return '=' + out + body.slice(last);
+}
+
+/** Remap relative row references across a row permutation (e.g. sorting rows). $-pinned rows stay fixed. */
+export function remapFormulaRows(formula: string, rowMap: ReadonlyMap<number, number>): string {
+  if (!isFormula(formula)) return formula;
+  const body = formula.slice(1);
+  let toks: Tok[];
+  try {
+    toks = tokenize(body);
+  } catch {
+    return formula;
+  }
+  const mapRow = (ref: CellRef) => (ref.absR ? ref.r : (rowMap.get(ref.r) ?? ref.r));
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.t !== 'ref') continue;
+    const a = parseRef(t.text)!;
+    const colon = toks[i + 1];
+    const u = toks[i + 2];
+    if (colon?.t === 'op' && colon.v === ':' && u?.t === 'ref') {
+      const b = parseRef(u.text)!;
+      let ra = mapRow(a);
+      let rb = mapRow(b);
+      if (ra > rb && !a.absR && !b.absR) [ra, rb] = [rb, ra];
+      out += body.slice(last, t.s) + formatRef({ ...a, r: ra });
+      last = t.e;
+      out += body.slice(last, u.s) + formatRef({ ...b, r: rb });
+      last = u.e;
+      i += 2;
+      continue;
+    }
+    out += body.slice(last, t.s) + formatRef({ ...a, r: mapRow(a) });
+    last = t.e;
   }
   return '=' + out + body.slice(last);
 }

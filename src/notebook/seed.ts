@@ -4,19 +4,24 @@ import { encodeLinkPath, join, relative, sanitizeFileName } from '../lib/path';
 import { localDate, localIso } from '../lib/dates';
 import { bufferToMarkdown, sheetToMarkdown } from '../markdown/serialize';
 import { joinFrontMatter } from './frontmatter';
-import { DEFAULT_BOARD_COLUMNS, LAYOUT, frontMatterFromMeta, type DocMeta, type NotebookConfig } from './model';
+import {
+  DEFAULT_BOARD_COLUMNS,
+  EXAMPLE_ENTRY_ID,
+  EXAMPLE_ENTRY_TITLE,
+  EXAMPLE_FOLDER,
+  EXAMPLE_PAPER_ID,
+  EXAMPLE_STOCK_NOTE,
+  LAYOUT,
+  frontMatterFromMeta,
+  type DocMeta,
+  type NotebookConfig,
+} from './model';
 import { stockType, writeStockTable } from '../stocks/model';
 import { refExtra, type RefInfo } from '../literature/model';
 
 const table = (rows: string[][]) => sheetToMarkdown({ rows });
 
-/** The example entry, kept apart from your own entries (its id does not use the EXP- numbering). */
-export const EXAMPLE_FOLDER = 'Getting started';
-export const EXAMPLE_ENTRY_ID = 'EXAMPLE-1';
-export const EXAMPLE_ENTRY_TITLE = 'Example: knock out EGFP with Cas9';
-export const EXAMPLE_PAPER_ID = 'Jinek2012';
-/** What marks a seeded stock row as an example (its Notes), so "Remove the examples" can find it. */
-export const EXAMPLE_STOCK_NOTE = 'Example';
+export { EXAMPLE_ENTRY_ID, EXAMPLE_ENTRY_TITLE, EXAMPLE_FOLDER, EXAMPLE_PAPER_ID, EXAMPLE_STOCK_NOTE };
 const EXAMPLE_TASK_NOTE = '_An example task. Settings → Notebook → Remove the examples clears them all._';
 
 const include = (id: string, name: string) => `<!-- gc:include ${JSON.stringify({ id, name })} -->`;

@@ -24,7 +24,8 @@ import {
   Blocks,
   Trash2,
 } from 'lucide-react';
-import { getState, navigate, setState, toast, useNotebook } from '../notebook/store';
+import { getState, navigate, openPeek, toast, useNotebook } from '../notebook/store';
+import { useDocsBesidesSaves } from '../notebook/useDocs';
 import {
   createProtocol,
   duplicateDoc,
@@ -60,14 +61,14 @@ export function protocolsById(docs: Record<string, DocMeta>): Map<string, DocMet
 
 /** Open a doc the way it is usually shown: tasks in the side panel, the rest as a page. */
 export function openDocMeta(d: DocMeta) {
-  if (d.kind === 'card') setState({ peek: d.path });
+  if (d.kind === 'card') openPeek(d.path);
   else navigate({ name: 'doc', path: d.path });
 }
 
 /** Read a protocol next to the page you are on (or as a page when the side panel is busy). */
 export function openProtocolSideBySide(d: DocMeta) {
   if (getState().peek) navigate({ name: 'doc', path: d.path });
-  else setState({ peek: d.path });
+  else openPeek(d.path);
 }
 
 export function newEntryWithProtocol(d: DocMeta) {
@@ -106,7 +107,7 @@ export function openProtocolLinkDialog(meta: DocMeta) {
 
 /** "Protocols" field of entries, templates and tasks. */
 export function LinkedProtocols({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }) {
-  const docs = useNotebook((s) => s.docs);
+  const docs = useDocsBesidesSaves(meta.path);
   const byId = useMemo(() => protocolsById(docs), [docs]);
   const ids = meta.protocols ?? [];
   return (
@@ -235,7 +236,7 @@ function RevisionList({ meta }: { meta: DocMeta }) {
 }
 
 export function ProtocolProps({ meta, readOnly }: { meta: DocMeta; readOnly: boolean }) {
-  const docs = useNotebook((s) => s.docs);
+  const docs = useDocsBesidesSaves(meta.path);
   const usedIn = useMemo(() => backlinksOf(meta, Object.values(docs)), [docs, meta]);
   const p = meta.path;
   return (
@@ -686,7 +687,7 @@ export function openProtocolPicker(editor: Editor, ctx: DocContextValue) {
 export function protocolMenu(d: DocMeta): MenuItemSpec[] {
   return [
     { label: 'Open', icon: <FileText />, onSelect: () => navigate({ name: 'doc', path: d.path }) },
-    { label: 'Open in side panel', icon: <PanelRight />, onSelect: () => setState({ peek: d.path }) },
+    { label: 'Open in side panel', icon: <PanelRight />, onSelect: () => openPeek(d.path) },
     { label: 'New entry with this protocol', icon: <FilePlus2 />, onSelect: () => newEntryWithProtocol(d) },
     { label: 'Duplicate', icon: <Copy />, onSelect: () => void duplicateDoc(d.path) },
     'sep',
@@ -719,7 +720,21 @@ export function ProtocolsPage() {
   const docs = useNotebook((s) => s.docs);
   const all = useMemo(() => Object.values(docs), [docs]);
   const protocols = useMemo(() => all.filter((d) => d.kind === 'protocol'), [all]);
-  const usage = useMemo(() => new Map(protocols.map((p) => [p.path, backlinksOf(p, all).length])), [protocols, all]);
+  const usage = useMemo(() => {
+    const counts = new Map<string, number>();
+    const idsByPath = new Map<string, string>();
+    for (const p of protocols) if (p.id) idsByPath.set(p.path, p.id);
+    for (const d of all) {
+      if (d.kind === 'board') continue;
+      const seen = new Set<string>();
+      for (const id of [...(d.protocols ?? []), ...(d.links ?? []), ...(d.refs ?? [])]) {
+        if (!id || seen.has(id) || idsByPath.get(d.path) === id) continue;
+        seen.add(id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+    }
+    return new Map(protocols.map((p) => [p.path, p.id ? (counts.get(p.id) ?? 0) : 0]));
+  }, [protocols, all]);
   const tags = useMemo(() => [...new Set(protocols.flatMap((p) => p.tags))].sort((a, b) => a.localeCompare(b)), [protocols]);
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
@@ -855,7 +870,18 @@ export function ProtocolsPage() {
             </thead>
             <tbody>
               {rows.map((d) => (
-                <tr key={d.path} onClick={() => navigate({ name: 'doc', path: d.path })} onContextMenu={(e) => openContextMenu(e, protocolMenu(d))}>
+                <tr
+                  key={d.path}
+                  tabIndex={0}
+                  onClick={() => navigate({ name: 'doc', path: d.path })}
+                  onKeyDown={(e) => {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      navigate({ name: 'doc', path: d.path });
+                    }
+                  }}
+                  onContextMenu={(e) => openContextMenu(e, protocolMenu(d))}
+                >
                   <td className="col-id">
                     <span className="id-chip">{d.id}</span>
                   </td>

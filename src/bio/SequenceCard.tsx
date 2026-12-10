@@ -48,7 +48,9 @@ export function SequenceCard({ blob, fileName, url, vaultPath, storage, actions 
 
   useEffect(() => {
     let cancelled = false;
-    readSequence(blob, fileName).then((r) => !cancelled && setRecord(r));
+    readSequence(blob, fileName)
+      .then((r) => !cancelled && setRecord(r))
+      .catch(() => !cancelled && setRecord(null));
     return () => {
       cancelled = true;
     };

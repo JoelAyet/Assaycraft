@@ -18,8 +18,8 @@ import { PhoneBar } from './PageHeader';
 import { Logo } from './Sidebar';
 import { ActivityGraph } from './ActivityGraph';
 import { ABOUT } from '../lib/about';
-import { navigate, setState, useNotebook } from '../notebook/store';
-import { backlinksOf, boardCards, docSpan, isExample, isPlannedEntry, isTask, LAYOUT, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
+import { navigate, openPeek, useNotebook } from '../notebook/store';
+import { boardCards, docSpan, isExample, isPlannedEntry, isTask, LAYOUT, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
 import { createCard } from '../notebook/actions';
 import { excerpt, previewText } from '../notebook/text';
 import { openNewEntryDialog } from './NewEntryDialog';
@@ -47,14 +47,30 @@ export function HomePage() {
   // Home's tasks come from task boards; boards that track things (constructs, samples…) stay on their own pages.
   const boards = all.filter((d) => d.kind === 'board' && boardCards(d) === 'tasks');
   const protocols = useMemo(() => all.filter((d) => d.kind === 'protocol'), [all]);
-  const protocolUse = useMemo(() => new Map(protocols.map((p) => [p.path, backlinksOf(p, all).length])), [protocols, all]);
+  const protocolUse = useMemo(() => {
+    const counts = new Map<string, number>();
+    const idsByPath = new Map<string, string>();
+    for (const p of protocols) if (p.id) idsByPath.set(p.path, p.id);
+    for (const d of all) {
+      if (d.kind === 'board') continue;
+      const seen = new Set<string>();
+      for (const id of [...(d.protocols ?? []), ...(d.links ?? []), ...(d.refs ?? [])]) {
+        if (!id || seen.has(id) || idsByPath.get(d.path) === id) continue;
+        seen.add(id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+    }
+    return new Map(protocols.map((p) => [p.path, p.id ? (counts.get(p.id) ?? 0) : 0]));
+  }, [protocols, all]);
   const topProtocols = [...protocols]
     .sort((a, b) => (protocolUse.get(b.path) ?? 0) - (protocolUse.get(a.path) ?? 0) || (b.modified ?? '').localeCompare(a.modified ?? ''))
     .slice(0, 6);
   // The seeded examples are not plans: Home's tasks and next 7 days are yours alone.
   const cards = all.filter((d) => isTask(d, docs) && !isExample(d));
   const today = localDate();
-  const weekEnd = localDate(new Date(Date.now() + 6 * 86400000));
+  const wk = new Date();
+  wk.setDate(wk.getDate() + 6);
+  const weekEnd = localDate(wk);
 
   const isDoneCard = (c: DocMeta) => {
     const cols = docs[join(dirname(c.path), LAYOUT.boardFile)]?.columns ?? [];
@@ -70,10 +86,23 @@ export function HomePage() {
   const readyPlanCount = plannedEntries.filter((d) => docSpan(d)!.start <= today).length;
 
   const recent = [...entries].sort((a, b) => (b.modified ?? '').localeCompare(a.modified ?? '')).slice(0, 4);
+  const { tplByKey, subById } = useMemo(() => {
+    const tplByKey = new Map<string, DocMeta>();
+    const subById = new Map<string, DocMeta>();
+    for (const t of all) {
+      if (t.kind === 'template') {
+        tplByKey.set(t.title, t);
+        if (t.id) tplByKey.set(t.id, t);
+      } else if (t.kind === 'subtemplate' && t.id) {
+        subById.set(t.id, t);
+      }
+    }
+    return { tplByKey, subById };
+  }, [all]);
   // An entry's preview in its own words: what it repeats of its template is left out.
   // (Its template's sub-templates count too: their blocks were copied into the entry.)
   const own = (d: DocMeta) => {
-    const tpl = d.template ? all.find((t) => t.kind === 'template' && (t.title === d.template || t.id === d.template)) : undefined;
+    const tpl = d.template ? tplByKey.get(d.template) : undefined;
     if (!tpl) return previewText(d.preview);
     const boiler = [...(tpl.preview ?? [])];
     const seen = new Set<string>();
@@ -81,7 +110,7 @@ export function HomePage() {
       for (const id of ids ?? []) {
         if (seen.has(id)) continue;
         seen.add(id);
-        const sub = all.find((t) => t.kind === 'subtemplate' && t.id === id);
+        const sub = subById.get(id);
         boiler.push(...(sub?.preview ?? []));
         add(sub?.includes);
       }
@@ -254,7 +283,7 @@ export function HomePage() {
                 ))}
                 {overdue.map((d) => (
                   <li key={'o' + d.path}>
-                    <button className="gc-list-row" onClick={() => setState({ peek: d.path })}>
+                    <button className="gc-list-row" onClick={() => openPeek(d.path)}>
                       <CheckSquare className="gc-list-icon" />
                       <span className="gc-list-title">{d.title}</span>
                       <span className="pill pill-sq tone-red">overdue</span>
@@ -292,7 +321,7 @@ export function HomePage() {
                     <li key={d.path}>
                       <button
                         className="gc-list-row"
-                        onClick={() => (d.kind === 'card' ? setState({ peek: d.path }) : navigate({ name: 'doc', path: d.path }))}
+                        onClick={() => (d.kind === 'card' ? openPeek(d.path) : navigate({ name: 'doc', path: d.path }))}
                       >
                         {d.kind === 'card' ? <CheckSquare className="gc-list-icon" /> : <FlaskConical className="gc-list-icon" />}
                         <span className="gc-list-title">{d.title}</span>

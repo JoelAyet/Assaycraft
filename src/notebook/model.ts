@@ -416,3 +416,11 @@ export function toYmd(value: string): string | undefined {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+
+/** The example entry, kept apart from your own entries (its id does not use the EXP- numbering). */
+export const EXAMPLE_FOLDER = 'Getting started';
+export const EXAMPLE_ENTRY_ID = 'EXAMPLE-1';
+export const EXAMPLE_ENTRY_TITLE = 'Example: knock out EGFP with Cas9';
+export const EXAMPLE_PAPER_ID = 'Jinek2012';
+/** What marks a seeded stock row as an example (its Notes), so "Remove the examples" can find it. */
+export const EXAMPLE_STOCK_NOTE = 'Example';

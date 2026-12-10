@@ -608,6 +608,10 @@ export function linkToComputer(secret: string, onStatus: (s: LinkProgress) => vo
           report({ computer: s.peer.device, notebook: nb.name });
           making ??= (async () => {
             const existing = (await listKnownNotebooks()).find((k) => k.link?.notebook === nb.id || (!k.link && k.lastLinkedNotebook === nb.id));
+            if (existing) {
+              const saved = await loadRecord<Record<string, { s: number; m: number; h: string }>>('hashes', existing.id).catch(() => undefined);
+              if (saved) hashes.merge(saved);
+            }
             const raw = existing ? await IdbVault.open(existing.id, existing.name) : await createBrowserVault(nb.name);
             const link: ComputerLink = { secret, computer: s.peer.device, notebook: nb.id, paired: Date.now() };
             await updateKnownNotebook(raw.id, (k) => ({ ...k, link, lastLinkedNotebook: nb.id }));

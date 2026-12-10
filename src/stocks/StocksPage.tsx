@@ -13,10 +13,8 @@ import {
 import {
   ArrowDown,
   ArrowUp,
-  CircleDashed,
   Columns3,
   Copy,
-  Dna,
   Download,
   FileClock,
   FileText,
@@ -24,14 +22,10 @@ import {
   Hash,
   List,
   MapPin,
-  Microscope,
   MoreHorizontal,
-  Package,
   Pencil,
   Plus,
   FolderPlus,
-  Sprout,
-  Target,
   TestTube,
   TestTubes,
   Table2,
@@ -46,8 +40,7 @@ import { freezerPath, isFreezerPath } from './freezerActions';
 import { Dialog, MenuButton, confirmDialog, openContextMenu, openDialog, promptDialog, useSheetFocus, type MenuItemSpec } from '../ui/overlay';
 import { PHONE, useMediaQuery } from '../lib/useMedia';
 import { navigate, toast, useNotebook } from '../notebook/store';
-import { LAYOUT, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
-import { EXAMPLE_STOCK_NOTE } from '../notebook/seed';
+import { EXAMPLE_STOCK_NOTE, LAYOUT, unnumberedEntryLabel, type DocMeta } from '../notebook/model';
 import {
   createStockCollection,
   flushWrite,
@@ -76,16 +69,8 @@ import {
 } from './model';
 import { writeClipboard } from '../lib/clipboard';
 
-const TYPE_ICONS: Record<string, ReactNode> = {
-  primer: <Dna />,
-  plasmid: <CircleDashed />,
-  glycerol: <TestTube />,
-  seed: <Sprout />,
-  antibody: <Target />,
-  'cell-line': <Microscope />,
-  other: <Package />,
-};
-export const stockIcon = (type?: unknown) => TYPE_ICONS[String(type ?? 'other')] ?? <Package />;
+import { stockIcon } from '../ui/scienceIcons';
+export { stockIcon };
 export const collectionType = (m: DocMeta) => stockType(String(m.extra.stock ?? ''));
 export const collectionPrefix = (m: DocMeta) => String(m.extra.prefix ?? '').trim() || collectionType(m).prefix;
 
@@ -818,16 +803,21 @@ function Collection({ meta, target, tabs }: { meta: DocMeta; target?: string; ta
     change((t) => {
       const columns = [...t.columns];
       const map = header.map((h) => {
-        const i = columns.findIndex((c) => c.trim().toLowerCase() === h.trim().toLowerCase());
+        const clean = h.trim();
+        if (!clean) return -1;
+        const i = columns.findIndex((c) => c.trim().toLowerCase() === clean.toLowerCase());
         if (i >= 0) return i;
-        columns.push(h.trim());
+        columns.push(clean);
         return columns.length - 1;
       });
       const rows = t.rows.map((r) => [...r, ...columns.slice(r.length).map(() => '')]);
       const ids = rows.map((r) => r[idCol] ?? '');
       for (const line of lines) {
         const row = columns.map(() => '');
-        line.forEach((v, j) => (row[map[j]] = v.trim()));
+        line.forEach((v, j) => {
+          const col = map[j];
+          if (col != null && col >= 0) row[col] = v.trim();
+        });
         if (idCol >= 0 && (!STOCK_ID_RE.test(row[idCol]) || ids.includes(row[idCol]))) row[idCol] = nextStockId(prefix, ids);
         ids.push(row[idCol]);
         rows.push(row);
