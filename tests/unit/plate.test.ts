@@ -5,11 +5,14 @@ import { plateToMarkdown, serializeMarkdown } from '../../src/markdown/serialize
 import { docSchema } from '../../src/editor/schema';
 import { collectVariables, fillVariables } from '../../src/templates/engine';
 import { bodyFacts, toPlainText } from '../../src/notebook/text';
+import { rememberCopiedCells } from '../../src/sheet/tsv';
 import {
+  addSamples,
   assignWells,
   changeFormat,
   newPlate,
   normalizePlate,
+  parsePastedSamples,
   plateCounts,
   plateFromTable,
   plateRefs,
@@ -155,5 +158,34 @@ describe('plate layouts', () => {
     expect(out).toContain('"name":"Screen of BY4741"');
     expect(out).toContain('| A | BY4741 | BY4741 |');
     expect(out).not.toContain('{{');
+  });
+
+  it('parses copied rows, columns, HTML tables, and Assaycraft sheet cells into samples cleanly', () => {
+    expect(parsePastedSamples('WT-M1\nWT-M2\nWT-M3')).toEqual(['WT-M1', 'WT-M2', 'WT-M3']);
+    expect(parsePastedSamples('WT-M1\r\nWT-M2\r\nWT-M3\r\n')).toEqual(['WT-M1', 'WT-M2', 'WT-M3']);
+    expect(parsePastedSamples('WT-M1\tWT-M2\tWT-M3')).toEqual(['WT-M1', 'WT-M2', 'WT-M3']);
+    expect(parsePastedSamples('WT-M1\t\n"WT, rep 2"\tBlank\r\n')).toEqual(['WT-M1', 'WT, rep 2', 'Blank']);
+    expect(parsePastedSamples('WT-M1\r\n')).toEqual(['WT-M1']);
+    expect(parsePastedSamples('', '<table><tr><td>WT-1</td><td>WT-2</td></tr></table>')).toEqual(['WT-1', 'WT-2']);
+
+    rememberCopiedCells('A\nB', [['A'], ['B']]);
+    try {
+      expect(parsePastedSamples('', '')).toEqual(['A', 'B']);
+    } finally {
+      rememberCopiedCells('', []);
+    }
+  });
+
+  it('appends pasted samples in order, skips duplicates, and picks distinct colors', () => {
+    const start = { ...newPlate(96), samples: [{ name: 'WT-M1', color: 'blue' as const }] };
+    const { data, added, first } = addSamples(start, ['WT-M1', 'WT-M2', 'Blank', 'WT-M2', 'pad4-pRA-new3']);
+    expect(first).toBe('WT-M1');
+    expect(added).toBe(3);
+    expect(data.samples).toEqual([
+      { name: 'WT-M1', color: 'blue' },
+      { name: 'WT-M2', color: 'orange' },
+      { name: 'Blank', color: 'gray' },
+      { name: 'pad4-pRA-new3', color: 'green' },
+    ]);
   });
 });

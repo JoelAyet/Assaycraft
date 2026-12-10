@@ -1,5 +1,5 @@
 import { NodeViewWrapper, useEditorState, type NodeViewProps } from '@tiptap/react';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { Copy, Eraser, FileText, Grid3x3, Link2, Link2Off, MoreHorizontal, Pencil, Plus, TestTubes, Trash2, X } from 'lucide-react';
 import { MenuButton, confirmDialog, openDialog, promptDialog, type MenuItemSpec } from '../ui/overlay';
 import { EntryPicker } from '../ui/pickers';
@@ -14,11 +14,13 @@ import { toDelimited } from '../sheet/tsv';
 import {
   PLATE_FORMATS,
   SAMPLE_COLORS,
+  addSamples,
   assignWells,
   changeFormat,
   colorFor,
   formatOf,
   normalizePlate,
+  parsePastedSamples,
   plateCounts,
   plateTable,
   removeSample,
@@ -186,6 +188,19 @@ export function PlateView({ node, updateAttributes, editor, getPos, deleteNode }
     update((x) => ({ ...x, samples: [...x.samples, { name: n, color: colorFor(n, x.samples), ...(ref ? { ref } : {}) }] }));
     setBrush(n);
   };
+  const pasteSamples = (text: string, html: string, fromAddInput: boolean): boolean => {
+    const items = parsePastedSamples(text, html);
+    if (fromAddInput ? items.length <= 1 : items.length === 0) return false;
+    let res = addSamples(current(), items);
+    update((d) => {
+      res = addSamples(d, items);
+      return res.data;
+    });
+    if (res.first) setBrush(res.first);
+    if (fromAddInput) setNewName('');
+    if (res.added > 1) toast(`Added ${res.added} samples.`);
+    return true;
+  };
   const setSample = (name: string, patch: Partial<PlateSample>) =>
     update((d) => ({ ...d, samples: d.samples.map((s) => (s.name === name ? { ...s, ...patch } : s)) }));
   const linkStock = (sample?: PlateSample) =>
@@ -297,7 +312,18 @@ export function PlateView({ node, updateAttributes, editor, getPos, deleteNode }
         if (typeof pos === 'number') rememberInsertionPoint(editor, pos + node.nodeSize);
       }}
     >
-      <div ref={rootRef} contentEditable={false}>
+      <div
+        ref={rootRef}
+        contentEditable={false}
+        onPaste={(e: ClipboardEvent<HTMLDivElement>) => {
+          if (!editable) return;
+          if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
+          if (pasteSamples(e.clipboardData.getData('text/plain'), e.clipboardData.getData('text/html'), false)) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+      >
         <div className="gc-buffer-bar gc-plate-bar">
           <Grid3x3 className="gc-plate-icon" aria-hidden="true" />
           <NodeInput
@@ -469,9 +495,16 @@ export function PlateView({ node, updateAttributes, editor, getPos, deleteNode }
                 <input
                   ref={addRef}
                   value={newName}
-                  placeholder={data.samples.length ? 'Add sample' : 'Add a sample, e.g. WT'}
+                  placeholder={data.samples.length ? 'Add or paste samples' : 'Add or paste samples, e.g. WT'}
                   aria-label="Add sample"
                   onChange={(e) => setNewName(e.target.value)}
+                  onPaste={(e: ClipboardEvent<HTMLInputElement>) => {
+                    if (!editable) return;
+                    if (pasteSamples(e.clipboardData.getData('text/plain'), e.clipboardData.getData('text/html'), true)) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }
+                  }}
                 />
                 {newName && (
                   <button type="button" className="icon-btn icon-btn-sm" aria-label="Clear" onClick={() => setNewName('')}>

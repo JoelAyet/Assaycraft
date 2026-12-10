@@ -28,7 +28,14 @@ function kindIcon(kind: DocKind) {
 }
 
 function tabTitle(meta: DocMeta, path: string): string {
-  return meta.title?.trim() || stem(path) || 'Untitled';
+  return (
+    meta.title?.trim() ||
+    stem(path)
+      .replace(/^[A-Z]{1,6}-\d+\s+/, '')
+      .trim() ||
+    stem(path) ||
+    'Untitled'
+  );
 }
 
 export function TabBar() {
@@ -114,7 +121,7 @@ export function TabBar() {
               className={`gc-tab${active ? ' active' : ''}${dragIdx === idx ? ' is-dragging' : ''}${
                 dragIdx !== null && dropIdx === idx && dragIdx !== idx ? ' is-drop-target' : ''
               }`}
-              title={meta.id ? `${meta.id} ${title}` : title}
+              title={title}
               draggable
               onClick={() => navigate({ name: 'doc', path })}
               onMouseDown={(e) => {
@@ -152,7 +159,6 @@ export function TabBar() {
               }}
             >
               {meta.kind === 'entry' ? <span className={`gc-status-dot tone-${status?.color ?? 'gray'}`} aria-hidden="true" /> : kindIcon(meta.kind)}
-              {meta.id && <span className="gc-tab-id">{meta.id}</span>}
               <span className="gc-tab-title">{title}</span>
               <button
                 type="button"

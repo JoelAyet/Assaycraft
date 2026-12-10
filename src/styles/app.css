@@ -505,21 +505,23 @@
 
 .gc-tabbar {
   display: flex;
-  align-items: stretch;
-  height: 36px;
+  align-items: center;
+  height: 38px;
   flex: none;
   background: var(--sidebar-bg);
   border-bottom: 1px solid var(--border);
-  padding: 0 6px 0 0;
-  gap: 2px;
+  padding: 4px 6px;
+  gap: 4px;
   min-width: 0;
   user-select: none;
 }
 .gc-tabbar-strip {
   flex: 1;
   min-width: 0;
+  height: 100%;
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  gap: 4px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -531,18 +533,22 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-width: 110px;
+  gap: 7px;
+  height: 29px;
+  min-width: 96px;
   max-width: 220px;
-  padding: 0 6px 0 12px;
-  border-right: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  padding: 0 6px 0 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
   color: var(--text-2);
   font-size: 12.5px;
   cursor: pointer;
   flex-shrink: 0;
   transition:
     background 0.12s ease,
-    color 0.12s ease;
+    color 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
 }
 .gc-tab:hover {
   background: var(--bg-hover);
@@ -552,9 +558,8 @@
   background: var(--bg);
   color: var(--text);
   font-weight: 540;
-  box-shadow:
-    inset 0 2px 0 var(--accent),
-    0 1px 0 var(--bg);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
 }
 .gc-tab:focus-visible {
   outline: 2px solid var(--accent);
@@ -564,7 +569,7 @@
   opacity: 0.45;
 }
 .gc-tab.is-drop-target {
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: -2px 0 0 var(--accent);
 }
 .gc-tab-kind {
   width: 13.5px;
@@ -578,16 +583,6 @@
 .gc-tab .gc-status-dot {
   flex: none;
 }
-.gc-tab-id {
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--text-3);
-  flex: none;
-  white-space: nowrap;
-}
-.gc-tab.active .gc-tab-id {
-  color: var(--accent);
-}
 .gc-tab-title {
   flex: 1;
   min-width: 0;
@@ -598,7 +593,7 @@
 .gc-tab-close.icon-btn {
   width: 20px;
   height: 20px;
-  border-radius: 5px;
+  border-radius: 999px;
   opacity: 0;
   flex: none;
   transition:
@@ -623,6 +618,7 @@
   align-self: center;
   width: 26px;
   height: 26px;
+  border-radius: 8px;
   flex: none;
   color: var(--text-3);
 }
