@@ -1814,8 +1814,14 @@ export async function createBoard(name: string, opts: { cards?: BoardCards; colu
 
 // ───────────────────────────── stocks ─────────────────────────────
 
-/** A new stock collection (Stocks/<title>.md) with the columns of its type. */
-export async function createStockCollection(opts: { type: string; title?: string; prefix?: string; open?: boolean }): Promise<string> {
+/** A new stock collection (Stocks/<title>.md) with the columns of its type, or a prebuilt table. */
+export async function createStockCollection(opts: {
+  type: string;
+  title?: string;
+  prefix?: string;
+  table?: StockTable;
+  open?: boolean;
+}): Promise<string> {
   const v = vault();
   const type = stockType(opts.type);
   const title = opts.title?.trim() || type.name;
@@ -1826,7 +1832,7 @@ export async function createStockCollection(opts: { type: string; title?: string
   await createDoc(
     path,
     { kind: 'stocks', id: '', title, tags: [], created: now, modified: now, extra: { stock: type.id, prefix } },
-    writeStockTable({ columns: [...type.columns], rows: [], before: '', after: '' }),
+    writeStockTable(opts.table ?? { columns: [...type.columns], rows: [], before: '', after: '' }),
   );
   if (opts.open !== false) navigate({ name: 'stocks', path });
   return path;

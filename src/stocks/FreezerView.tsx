@@ -8,11 +8,12 @@
  * those. A notebook of one's own has one set of freezers: its space is '' throughout.
  */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { Box as BoxIcon, Lock, MoreHorizontal, Pencil, Plus, Snowflake, Trash2, ArrowRightLeft, TestTube } from 'lucide-react';
+import { Box as BoxIcon, FileUp, Lock, MoreHorizontal, Pencil, Plus, Search, Snowflake, Trash2, ArrowRightLeft, TestTube } from 'lucide-react';
 import { navigate, toast, useNotebook } from '../notebook/store';
 import type { DocMeta } from '../notebook/model';
 import { Dialog, MenuButton, confirmDialog, openDialog, promptDialog, type MenuItemSpec } from '../ui/overlay';
 import { NewButton, ViewBar } from '../ui/PageHeader';
+import { openFreezerImport } from './openFreezerImport';
 import {
   BOX_SIZES,
   TEMPERATURES,
@@ -634,6 +635,7 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
   const readOnly = false;
   const spaces = useSpaces();
   const [pos, setPos] = useState<string | null>(null);
+  const [boxFilter, setBoxFilter] = useState('');
   const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
   useAllFreezers(true);
 
@@ -810,9 +812,31 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
     }).then((ok) => ok && run('take it out', takeOut(space, b, at, t.slot)));
 
   const tube = box && pos && box.slots[pos] ? tubeOf(box.slots[pos], docs) : null;
+  const filterQ = boxFilter.trim().toLowerCase();
+  const matchesBoxFilter = (b: Box): boolean => {
+    if (!filterQ) return true;
+    if (b.name.toLowerCase().includes(filterQ)) return true;
+    const r = rackOf(b);
+    if (`r${r}` === filterQ || `rack ${r}`.includes(filterQ)) return true;
+    if (`d${b.shelf}` === filterQ || `drawer ${b.shelf}`.includes(filterQ) || `shelf ${b.shelf}`.includes(filterQ)) return true;
+    return Object.values(b.slots).some((s) => s.id.toLowerCase().includes(filterQ) || tubeOf(s, docs).name.toLowerCase().includes(filterQ));
+  };
 
   return (
-    <div className="gc-freezer-body">
+    <div
+      className="gc-freezer-body"
+      onDragOver={(e) => {
+        if (!readOnly && e.dataTransfer?.types.includes('Files')) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (readOnly) return;
+        const files = Array.from(e.dataTransfer?.files ?? []).filter((f) => /\.(xlsx|xlsm|csv|tsv|txt)$/i.test(f.name));
+        if (files.length) {
+          e.preventDefault();
+          void openFreezerImport({ space, files });
+        }
+      }}
+    >
       <ViewBar
         tools={
           <>
@@ -822,17 +846,30 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
               </button>
             )}
             {!readOnly && (
-              <NewButton
-                what={freezers?.freezers.length ? 'box' : 'freezer'}
-                onClick={() =>
-                  newBox(
-                    activeFreezer
-                      ? { freezer: activeFreezer.id, shelf: openShelf || box?.shelf || 1, rack: openRack || (box ? rackOf(box) : 1) }
-                      : undefined,
-                  )
-                }
-                more={[{ label: 'New freezer…', icon: <Snowflake />, onSelect: newFreezer }]}
-              />
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void openFreezerImport({ space })}
+                  title="Import freezer map or stocks from Excel / CSV"
+                >
+                  <FileUp /> <span className="gc-btn-label">Import…</span>
+                </button>
+                <NewButton
+                  what={freezers?.freezers.length ? 'box' : 'freezer'}
+                  onClick={() =>
+                    newBox(
+                      activeFreezer
+                        ? { freezer: activeFreezer.id, shelf: openShelf || box?.shelf || 1, rack: openRack || (box ? rackOf(box) : 1) }
+                        : undefined,
+                    )
+                  }
+                  more={[
+                    { label: 'New freezer…', icon: <Snowflake />, onSelect: newFreezer },
+                    { label: 'Import spreadsheet (.xlsx, .csv)…', icon: <FileUp />, onSelect: () => void openFreezerImport({ space }) },
+                  ]}
+                />
+              </>
             )}
           </>
         }
@@ -847,9 +884,14 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
           <h3>No freezers yet</h3>
           <p>Add your −80 °C and −20 °C freezers, then slide out a rack, pull out a drawer and open a cryo box in 3D to place your tubes.</p>
           {!readOnly && (
-            <button className="btn btn-primary" onClick={newFreezer}>
-              <Plus /> New freezer
-            </button>
+            <div className="gc-empty-actions">
+              <button className="btn btn-primary" onClick={newFreezer}>
+                <Plus /> New freezer
+              </button>
+              <button className="btn" onClick={() => void openFreezerImport({ space })}>
+                <FileUp /> Import spreadsheet…
+              </button>
+            </div>
           )}
         </div>
       ) : (
@@ -893,6 +935,18 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
 
           <div className="gc-freezer">
             <nav className="gc-freezer-tree" aria-label="Freezers">
+              {freezers.boxes.length >= 6 && (
+                <label className="gc-freezer-filter">
+                  <Search />
+                  <input
+                    type="search"
+                    value={boxFilter}
+                    onChange={(e) => setBoxFilter(e.target.value)}
+                    placeholder="Filter boxes or tubes…"
+                    aria-label="Filter boxes"
+                  />
+                </label>
+              )}
               {freezers.freezers.map((f) => {
                 const isCurrentFreezer = f.id === activeFreezer?.id;
                 const unitBoxes = freezers.boxes.filter((b) => b.freezer === f.id);
@@ -925,7 +979,10 @@ export function FreezerView({ space, boxId, tabs }: { space: string; boxId?: str
                     </header>
                     <ol className="gc-freezer-shelves">
                       {Array.from({ length: f.shelves }, (_, i) => i + 1).map((n) => {
-                        const on = unitBoxes.filter((b) => b.shelf === n);
+                        const on = unitBoxes
+                          .filter((b) => b.shelf === n && matchesBoxFilter(b))
+                          .sort((a, b) => rackOf(a) - rackOf(b) || (a.depth ?? 99) - (b.depth ?? 99));
+                        if (filterQ && on.length === 0) return null;
                         return (
                           <li key={n} className="gc-freezer-shelf">
                             <button

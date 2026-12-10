@@ -1530,7 +1530,7 @@ export function VirtualFreezer3D({
         // ════════════════════════════════════════════════════════════════
         // SCENE A: 3D FREEZER CABINET + SLIDING RACKS + TELESCOPING DRAWERS (image.png & image_2.png)
         // ════════════════════════════════════════════════════════════════
-        const shelves = Math.min(12, Math.max(1, st.activeFreezer.shelves));
+        const shelves = Math.min(20, Math.max(1, st.activeFreezer.shelves));
         const numRacks = Math.min(12, Math.max(1, st.rackCount));
         const bpd = Math.min(12, Math.max(1, st.boxesPerDrawer));
 
