@@ -559,11 +559,13 @@ describe('universal Excel freezer template & lossless export round-trip', () => 
     assertOrder(orgXml, ['<sheetViews>', '<sheetFormatPr', '<cols>', '<sheetData>', '<autoFilter', '<mergeCells', '<dataValidations']);
     assertOrder(tubesXml, ['<sheetViews>', '<sheetFormatPr', '<cols>', '<sheetData>', '<autoFilter', '<dataValidations']);
     expect(tubesXml).toContain('Organization!$A$9:$A$500');
+    expect(tubesXml).toContain('E2:E5000');
     expect(orgXml).toContain('E9:E500');
 
     const sheets = parseXlsx(bytes, 'Assaycraft_Freezer_Template.xlsx');
     expect(sheets.map((s) => s.name)).toEqual(['Organization', 'Tubes', 'Instructions']);
-    expect(sheets[1].grid[0].slice(0, TEMPLATE_TUBE_COLUMNS.length)).toEqual([...TEMPLATE_TUBE_COLUMNS]);
+    expect(TEMPLATE_TUBE_COLUMNS).toHaveLength(14);
+    expect(sheets[1].grid[0]).toEqual([...TEMPLATE_TUBE_COLUMNS]);
   });
 
   it('imports the starter template end-to-end into a 3D freezer, mixed box sizes, and 3 typed stock collections', async () => {
@@ -670,14 +672,16 @@ describe('universal Excel freezer template & lossless export round-trip', () => 
     expect(box1.slots.B3.id).toBe('PL-01');
     expect(box2.slots.J10.id).toBe('PL-99');
 
-    // Export back to Excel and re-import into a completely fresh vault
+    // Export back to Excel — gapped/non-sequential boxes keep Position (optional) at end
     const exported = await buildFreezerExportXlsx(loaded1.freezers[0], loaded1.boxes, getState().docs);
+    const exportedSheets = parseXlsx(exported, 'Lab_ULT_Template.xlsx');
+    expect(exportedSheets[1].grid[0]).toEqual([...TEMPLATE_TUBE_COLUMNS, 'Position (optional)']);
     await closeNotebook({ discard: true });
     useFreezers.setState({});
 
     const v2 = new MemVault();
     await openNotebook(v2, { seed: false });
-    const drafts2 = analyzeWorkbookSheets(parseXlsx(exported, 'Lab_ULT_Template.xlsx'), undefined, getState().docs);
+    const drafts2 = analyzeWorkbookSheets(exportedSheets, undefined, getState().docs);
     const sum2 = await executeFreezerImport({ drafts: drafts2, freezerSpace: '' });
     expect(sum2.freezersCreated).toBe(1);
     expect(sum2.boxesCreated).toBe(2);
@@ -700,5 +704,124 @@ describe('universal Excel freezer template & lossless export round-trip', () => 
     const geneCol = colTable.columns.findIndex((c) => /^gene$/i.test(c));
     const pl99Row = colTable.rows.find((r) => r[0] === 'PL-99')!;
     expect(pl99Row[geneCol]).toBe('FLS2');
+  });
+
+  it('auto-positions tubes by box order & known box size (5x5, multi-collection 9x9, 8x12, 10x10) and omits Position (optional) when sequential', async () => {
+    const v1 = new MemVault();
+    await openNotebook(v1, { seed: false });
+
+    const tubes = [
+      // 7 tubes in a 5x5 box -> A1..A5, B1, B2
+      ...Array.from({ length: 7 }, (_, i) => ({
+        boxName: 'Rack5 Box',
+        id: `RF-${String(i + 1).padStart(2, '0')}`,
+        name: `FiveSample ${i + 1}`,
+        collection: 'Collection A',
+        type: 'Glycerol stocks',
+        values: { Gene: `G5_${i + 1}` },
+      })),
+      // 12 tubes interleaved across 2 collections in ONE shared 9x9 box -> A1..A9, B1..B3
+      ...Array.from({ length: 12 }, (_, i) => ({
+        boxName: 'Shared 9x9',
+        id: `SH-${String(i + 1).padStart(2, '0')}`,
+        name: `SharedSample ${i + 1}`,
+        collection: i % 2 === 0 ? 'Collection A' : 'Collection B',
+        type: i % 2 === 0 ? 'Glycerol stocks' : 'Plasmids',
+        values: { Gene: `GSH_${i + 1}` },
+      })),
+      // 13 tubes in an 8x12 plate box -> A1..A12, B1
+      ...Array.from({ length: 13 }, (_, i) => ({
+        boxName: 'Plate 8x12',
+        id: `PL-${String(i + 1).padStart(2, '0')}`,
+        name: `PlateSample ${i + 1}`,
+        collection: 'Collection B',
+        type: 'Plasmids',
+        values: { Gene: `GPL_${i + 1}` },
+      })),
+      // 12 tubes in a 10x10 box -> A1..A10, B1, B2
+      ...Array.from({ length: 12 }, (_, i) => ({
+        boxName: 'Deep 10x10',
+        id: `DP-${String(i + 1).padStart(2, '0')}`,
+        name: `DeepSample ${i + 1}`,
+        collection: 'Collection A',
+        type: 'Glycerol stocks',
+        values: { Gene: `GDP_${i + 1}` },
+      })),
+    ];
+
+    const bytes = buildFreezerTemplateXlsx({
+      freezerName: 'AutoPos ULT',
+      temp: '−80 °C',
+      racks: 2,
+      shelves: 4,
+      boxesPerDrawer: 2,
+      boxes: [
+        { boxName: 'Rack5 Box', rack: 1, drawer: 1, slot: 1, boxSize: '5x5' },
+        { boxName: 'Shared 9x9', rack: 1, drawer: 2, slot: 1, boxSize: '9x9' },
+        { boxName: 'Plate 8x12', rack: 2, drawer: 1, slot: 1, boxSize: '8x12' },
+        { boxName: 'Deep 10x10', rack: 2, drawer: 2, slot: 1, boxSize: '10x10' },
+      ],
+      tubes,
+      starterExamples: false,
+    });
+
+    const parsedSheets = parseXlsx(bytes, 'auto_pos.xlsx');
+    expect(parsedSheets[1].grid[0]).toEqual([...TEMPLATE_TUBE_COLUMNS]);
+
+    const drafts1 = analyzeWorkbookSheets(parsedSheets, undefined, getState().docs);
+    const sum1 = await executeFreezerImport({ drafts: drafts1, freezerSpace: '' });
+    expect(sum1.freezersCreated).toBe(1);
+    expect(sum1.boxesCreated).toBe(4);
+    expect(sum1.tubesPlaced).toBe(44);
+    expect(sum1.tubesSkipped).toBe(0);
+
+    const loaded1 = await loadFreezers('');
+    expect(loaded1.boxes).toHaveLength(4);
+    const b5 = loaded1.boxes.find((b) => b.name === 'Rack5 Box')!;
+    const b9 = loaded1.boxes.find((b) => b.name === 'Shared 9x9')!;
+    const b12 = loaded1.boxes.find((b) => b.name === 'Plate 8x12')!;
+    const b10 = loaded1.boxes.find((b) => b.name === 'Deep 10x10')!;
+
+    expect(b5.slots.A5.id).toBe('RF-05');
+    expect(b5.slots.B1.id).toBe('RF-06');
+    expect(b5.slots.B2.id).toBe('RF-07');
+
+    // Verify interleaved sheet order across both collections inside Shared 9x9
+    expect(b9.slots.A1.id).toBe('SH-01');
+    expect(b9.slots.A2.id).toBe('SH-02');
+    expect(b9.slots.A3.id).toBe('SH-03');
+    expect(b9.slots.A9.id).toBe('SH-09');
+    expect(b9.slots.B1.id).toBe('SH-10');
+    expect(b9.slots.B3.id).toBe('SH-12');
+
+    expect(b12.slots.A12.id).toBe('PL-12');
+    expect(b12.slots.B1.id).toBe('PL-13');
+
+    expect(b10.slots.A10.id).toBe('DP-10');
+    expect(b10.slots.B1.id).toBe('DP-11');
+    expect(b10.slots.B2.id).toBe('DP-12');
+
+    // Purely sequential layout omits Position (optional) column on export and re-imports identically
+    const exportedSeq = await buildFreezerExportXlsx(loaded1.freezers[0], loaded1.boxes, getState().docs);
+    const seqSheets = parseXlsx(exportedSeq, 'AutoPos_ULT_Template.xlsx');
+    expect(seqSheets[1].grid[0]).toEqual([...TEMPLATE_TUBE_COLUMNS]);
+
+    await closeNotebook({ discard: true });
+    useFreezers.setState({});
+
+    const v2 = new MemVault();
+    await openNotebook(v2, { seed: false });
+    const drafts2 = analyzeWorkbookSheets(seqSheets, undefined, getState().docs);
+    const sum2 = await executeFreezerImport({ drafts: drafts2, freezerSpace: '' });
+    expect(sum2.boxesCreated).toBe(4);
+    expect(sum2.tubesPlaced).toBe(44);
+    expect(sum2.tubesSkipped).toBe(0);
+
+    const loaded2 = await loadFreezers('');
+    expect(loaded2.boxes.find((b) => b.name === 'Rack5 Box')!.slots.B1.id).toBe('RF-06');
+    expect(loaded2.boxes.find((b) => b.name === 'Shared 9x9')!.slots.A2.id).toBe('SH-02');
+    expect(loaded2.boxes.find((b) => b.name === 'Shared 9x9')!.slots.B3.id).toBe('SH-12');
+    expect(loaded2.boxes.find((b) => b.name === 'Plate 8x12')!.slots.B1.id).toBe('PL-13');
+    expect(loaded2.boxes.find((b) => b.name === 'Deep 10x10')!.slots.B2.id).toBe('DP-12');
   });
 });

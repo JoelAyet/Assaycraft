@@ -4,13 +4,14 @@ import { pickFiles } from '../lib/download';
 import { readSpreadsheetFiles } from '../lib/xlsx';
 import { getState, navigate, toast, useNotebook } from '../notebook/store';
 import { Dialog, openDialog } from '../ui/overlay';
-import { BOX_SIZES, TEMPERATURES } from './freezers';
+import { BOX_SIZES, parsePos, posName, TEMPERATURES } from './freezers';
 import { freezerPath, loadFreezers, useFreezers } from './freezerActions';
 import { downloadFreezerTemplate } from './openFreezerImport';
 import { STOCK_TYPES } from './model';
 import {
   analyzeWorkbookSheets,
   buildCandidateBoxes,
+  dimsForOption,
   executeFreezerImport,
   rebuildAnalyzedSheetStocks,
   sanitizeStockPrefix,
@@ -110,13 +111,18 @@ function FreezerImportWizard({ initialDrafts, initialSpace, close }: { initialDr
   };
 
   const rematchAllUnassigned = (nextDrafts: AnalyzedSheet[]): AnalyzedSheet[] => {
-    const cands = buildCandidateBoxes(existingFreezers, nextDrafts);
+    const cands = buildCandidateBoxes(existingFreezers, nextDrafts).map((c) => ({ ...c }));
     const reserved = new Set<string>();
     for (const d of nextDrafts) {
       if (!d.enabled || (d.mode !== 'stock-table' && d.mode !== 'box-grid')) continue;
       for (const a of Object.values(d.boxAssignments)) {
-        if (a.target !== 'new' && a.target !== 'skip' && cands.some((c) => c.key === a.target)) {
-          reserved.add(a.target);
+        if (a.target !== 'new' && a.target !== 'skip') {
+          const cand = cands.find((c) => c.key === a.target);
+          if (cand) {
+            reserved.add(a.target);
+            const g = d.parsedStocks.groups.find((x) => x.key === a.groupKey);
+            if (g) cand.freeSlots = Math.max(0, cand.freeSlots - g.rows.length);
+          }
         }
       }
     }
@@ -128,7 +134,12 @@ function FreezerImportWizard({ initialDrafts, initialSpace, close }: { initialDr
         const cur = merged[gk];
         if (!cur || cur.target === 'new' || (cur.target.startsWith('planned:') && !cands.some((c) => c.key === cur.target))) {
           merged[gk] = sugg;
-          if (sugg.target !== 'new' && sugg.target !== 'skip') reserved.add(sugg.target);
+          if (sugg.target !== 'new' && sugg.target !== 'skip') {
+            reserved.add(sugg.target);
+            const g = d.parsedStocks.groups.find((x) => x.key === gk);
+            const cand = cands.find((c) => c.key === sugg.target);
+            if (cand && g) cand.freeSlots = Math.max(0, cand.freeSlots - g.rows.length);
+          }
         }
       }
       const firstMatch = Object.values(merged).find((a) => a.target !== 'new' && a.target !== 'skip');
@@ -140,6 +151,131 @@ function FreezerImportWizard({ initialDrafts, initialSpace, close }: { initialDr
       };
     });
   };
+
+  const previewWells = useMemo<string[]>(() => {
+    if (!sheet || (sheet.mode !== 'stock-table' && sheet.mode !== 'box-grid') || !sheet.placeInFreezers) return [];
+    const slice = sheet.parsedStocks.rows.slice(0, 8);
+    if (!slice.length) return [];
+    const takenByKey = new Map<string, Set<string>>();
+    const initTakenByKey = new Map<string, Set<string>>();
+    const cursorByKey = new Map<string, number>();
+    const dimsByKey = new Map<string, { rows: number; cols: number }>();
+
+    const getBoxDims = (target: string, groupKey: string) => {
+      const cacheKey = target === 'new' ? `new:${groupKey}` : target;
+      let cached = dimsByKey.get(cacheKey);
+      if (cached) return cached;
+      const cand = target !== 'new' && target !== 'skip' ? candidates.find((c) => c.key === target) : undefined;
+      const grpRows = sheet.parsedStocks.groups.find((g) => g.key === groupKey)?.rows ?? [];
+      let rows = cand ? cand.rows : dimsForOption(sheet.boxSizeOption, grpRows.length).rows;
+      let cols = cand ? cand.cols : dimsForOption(sheet.boxSizeOption, grpRows.length).cols;
+      const exBox = cand && !cand.isPlanned ? existingFreezers?.boxes.find((b) => b.id === cand.key) : undefined;
+      const hasExistingTubes = Boolean(exBox && Object.keys(exBox.slots).length > 0);
+      if (!hasExistingTubes && (cand || sheet.boxSizeOption === 'auto')) {
+        const combinedRows =
+          target !== 'new' && target !== 'skip'
+            ? drafts
+                .filter((d) => d.enabled && (d.mode === 'stock-table' || d.mode === 'box-grid') && d.placeInFreezers)
+                .flatMap((d) => d.parsedStocks.groups.filter((g) => d.boxAssignments[g.key]?.target === target).flatMap((g) => g.rows))
+            : grpRows;
+        let maxR = 0;
+        let maxC = 0;
+        let maxLin = 0;
+        for (const r of combinedRows) {
+          if (!r.posHint) continue;
+          if (r.posHint.startsWith('__LIN:') || r.posHint.startsWith('__SEQ:')) {
+            maxLin = Math.max(maxLin, Number(r.posHint.slice(6)) || 0);
+          } else {
+            const p = parsePos(r.posHint);
+            if (p) {
+              maxR = Math.max(maxR, p.row + 1);
+              maxC = Math.max(maxC, p.col + 1);
+            }
+          }
+        }
+        rows = Math.max(rows, maxR);
+        cols = Math.max(cols, maxC);
+        const needed = Math.max(combinedRows.length, maxLin);
+        if (rows * cols < needed && needed <= 100) {
+          rows = Math.max(rows, 10);
+          cols = Math.max(cols, 10);
+        }
+      }
+      cached = { rows, cols };
+      dimsByKey.set(cacheKey, cached);
+      return cached;
+    };
+
+    return slice.map((r) => {
+      const assign = sheet.boxAssignments[r.groupKey];
+      const target = assign?.target ?? 'new';
+      if (target === 'skip') return 'Skip';
+      const { rows, cols } = getBoxDims(target, r.groupKey);
+      const stateKey = target === 'new' ? `new:${r.groupKey}` : target;
+      let initTaken = initTakenByKey.get(stateKey);
+      let taken = takenByKey.get(stateKey);
+      if (!taken || !initTaken) {
+        const exBox = target !== 'new' ? existingFreezers?.boxes.find((b) => b.id === target) : undefined;
+        initTaken = new Set(exBox ? Object.keys(exBox.slots) : []);
+        taken = new Set(initTaken);
+        initTakenByKey.set(stateKey, initTaken);
+        takenByKey.set(stateKey, taken);
+      }
+      let chosen: string | null = null;
+      if (r.posHint) {
+        if (r.posHint.startsWith('__SEQ:')) {
+          const seqIdx = Number(r.posHint.slice(6)) - 1;
+          const total = rows * cols;
+          let freeSeen = 0;
+          for (let idx = 0; idx < total; idx++) {
+            const candPos = posName(Math.floor(idx / cols), idx % cols);
+            if (!initTaken.has(candPos)) {
+              if (freeSeen === seqIdx) {
+                if (!taken.has(candPos)) {
+                  chosen = candPos;
+                  cursorByKey.set(stateKey, Math.max(cursorByKey.get(stateKey) ?? 0, idx + 1));
+                }
+                break;
+              }
+              freeSeen++;
+            }
+          }
+        } else if (r.posHint.startsWith('__LIN:')) {
+          const idx = Number(r.posHint.slice(6)) - 1;
+          if (idx >= 0 && idx < rows * cols) {
+            const candPos = posName(Math.floor(idx / cols), idx % cols);
+            if (!taken.has(candPos)) {
+              chosen = candPos;
+              cursorByKey.set(stateKey, Math.max(cursorByKey.get(stateKey) ?? 0, idx + 1));
+            }
+          }
+        } else {
+          const parsed = parsePos(r.posHint);
+          if (parsed && parsed.row < rows && parsed.col < cols) {
+            const candPos = posName(parsed.row, parsed.col);
+            if (!taken.has(candPos)) {
+              chosen = candPos;
+              cursorByKey.set(stateKey, Math.max(cursorByKey.get(stateKey) ?? 0, parsed.row * cols + parsed.col + 1));
+            }
+          }
+        }
+      }
+      if (!chosen) {
+        const total = rows * cols;
+        const startIdx = Math.min(total, Math.max(0, cursorByKey.get(stateKey) ?? 0));
+        for (let idx = startIdx; idx < total; idx++) {
+          const candPos = posName(Math.floor(idx / cols), idx % cols);
+          if (!taken.has(candPos)) {
+            chosen = candPos;
+            cursorByKey.set(stateKey, idx + 1);
+            break;
+          }
+        }
+      }
+      if (chosen) taken.add(chosen);
+      return chosen ?? 'Full';
+    });
+  }, [sheet, candidates, existingFreezers, drafts]);
 
   const addFiles = async () => {
     const picked = await pickFiles({ accept: '.xlsx,.xlsm,.csv,.tsv,.txt', multiple: true });
@@ -661,7 +797,7 @@ function FreezerImportWizard({ initialDrafts, initialSpace, close }: { initialDr
                               )
                             }
                           >
-                            <option value={-1}>Sequential (A1, A2…)</option>
+                            <option value={-1}>Auto by box size (A1, A2…)</option>
                             {rawCols.map((c) => (
                               <option key={c.index} value={c.index}>
                                 {c.label}
@@ -832,6 +968,7 @@ function FreezerImportWizard({ initialDrafts, initialSpace, close }: { initialDr
                           <th>ID</th>
                           <th>Name</th>
                           <th>Box</th>
+                          {sheet.placeInFreezers && <th>Well</th>}
                           {sheet.parsedStocks.columns.slice(2, 5).map((c) => (
                             <th key={c}>{c}</th>
                           ))}
@@ -850,6 +987,7 @@ function FreezerImportWizard({ initialDrafts, initialSpace, close }: { initialDr
                                   r.rawBox ||
                                   sheet.collectionTitle}
                             </td>
+                            {sheet.placeInFreezers && <td className="mono">{previewWells[ri] ?? '—'}</td>}
                             {sheet.parsedStocks.columns.slice(2, 5).map((c, ci) => (
                               <td key={c} className="muted">
                                 {r.values[ci + 2] ?? ''}

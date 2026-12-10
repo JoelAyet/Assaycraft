@@ -8,7 +8,7 @@ import { downloadBlob } from '../lib/download';
 import { columnName } from '../lib/xlsx';
 import type { DocMeta } from '../notebook/model';
 import { getState, toast } from '../notebook/store';
-import { boxesPerDrawerOf, parsePos, rackOf, racksOfFreezer, type Box, type Freezer } from './freezers';
+import { boxesPerDrawerOf, parsePos, posName, rackOf, racksOfFreezer, type Box, type Freezer } from './freezers';
 import { parseStockTable, stockType, type StockTable } from './model';
 
 export const TEMPLATE_BIO_COLUMNS = [
@@ -23,7 +23,7 @@ export const TEMPLATE_BIO_COLUMNS = [
   'Notes',
 ] as const;
 
-export const TEMPLATE_TUBE_COLUMNS = ['Box Name', 'Position', 'ID', 'Name', 'Collection', 'Type', ...TEMPLATE_BIO_COLUMNS] as const;
+export const TEMPLATE_TUBE_COLUMNS = ['Box Name', 'ID', 'Name', 'Collection', 'Type', ...TEMPLATE_BIO_COLUMNS] as const;
 
 export interface TemplateBoxRow {
   boxName: string;
@@ -36,7 +36,7 @@ export interface TemplateBoxRow {
 
 export interface TemplateTubeRow {
   boxName: string;
-  position: string;
+  position?: string;
   id: string;
   name: string;
   collection: string;
@@ -295,13 +295,10 @@ export function buildFreezerTemplateXlsx(seed: FreezerTemplateSeed = {}): Uint8A
       else bioCols.push(extra as (typeof bioCols)[number]);
     }
   }
-  const tubeHeaders = ['Box Name', 'Position', 'ID', 'Name', 'Collection', 'Type', ...bioCols];
-
   const starterTubes: TemplateTubeRow[] = useStarters
     ? [
         {
           boxName: 'E. coli pENTR Box 1',
-          position: 'A1',
           id: 'EE-0001',
           name: 'pENTR-GFP',
           collection: 'E. coli pENTR',
@@ -319,7 +316,6 @@ export function buildFreezerTemplateXlsx(seed: FreezerTemplateSeed = {}): Uint8A
         },
         {
           boxName: 'E. coli pENTR Box 1',
-          position: 'A2',
           id: 'EE-0002',
           name: '',
           collection: 'E. coli pENTR',
@@ -336,7 +332,6 @@ export function buildFreezerTemplateXlsx(seed: FreezerTemplateSeed = {}): Uint8A
         },
         {
           boxName: 'E. coli pDEST Box 1',
-          position: 'A1',
           id: 'ED-0001',
           name: 'pGWB505-BAK1',
           collection: 'E. coli pDEST',
@@ -353,7 +348,6 @@ export function buildFreezerTemplateXlsx(seed: FreezerTemplateSeed = {}): Uint8A
         },
         {
           boxName: 'Agro GV3101 Box 1',
-          position: 'A1',
           id: 'AG-0001',
           name: 'GV3101 pGWB505-BAK1',
           collection: 'Agro GV3101',
@@ -370,6 +364,9 @@ export function buildFreezerTemplateXlsx(seed: FreezerTemplateSeed = {}): Uint8A
         },
       ]
     : (seed.tubes ?? []);
+
+  const includePositionCol = starterTubes.some((t) => Boolean(t.position?.trim()));
+  const tubeHeaders = ['Box Name', 'ID', 'Name', 'Collection', 'Type', ...bioCols, ...(includePositionCol ? ['Position (optional)'] : [])];
 
   // ── Sheet 1: Organization ──
   const orgRows: SheetSpec['rows'] = [
@@ -457,16 +454,18 @@ export function buildFreezerTemplateXlsx(seed: FreezerTemplateSeed = {}): Uint8A
   starterTubes.forEach((t, idx) => {
     const cells: Record<number, SheetCellSpec> = {
       0: { v: t.boxName },
-      1: { v: t.position },
-      2: { v: t.id },
-      3: { v: t.name },
-      4: { v: t.collection },
-      5: { v: t.type },
+      1: { v: t.id },
+      2: { v: t.name },
+      3: { v: t.collection },
+      4: { v: t.type },
     };
     bioCols.forEach((col, bi) => {
       const val = t.values[col] ?? '';
-      if (val !== '') cells[6 + bi] = { v: val };
+      if (val !== '') cells[5 + bi] = { v: val };
     });
+    if (includePositionCol && t.position?.trim()) {
+      cells[5 + bioCols.length] = { v: t.position.trim() };
+    }
     tubeRows.push({ row: 2 + idx, cells });
   });
 
@@ -486,7 +485,10 @@ export function buildFreezerTemplateXlsx(seed: FreezerTemplateSeed = {}): Uint8A
     ['', ''],
     ['Sheet 2: Tubes', 'Lists every sample/tube and its biological metadata.'],
     ['Box Name', 'Must match a Box Name from the Organization sheet (dropdown provided).'],
-    ['Position', 'Well coordinate inside the box (e.g. A1..I9, J10, H12). Leave blank to place sequentially.'],
+    [
+      'Well Position (automatic)',
+      'Tubes are placed automatically row-by-row (A1, A2...) matching their order in the box and the Box Size on Organization. Optional "Position (optional)" column is only needed if a box has empty gaps.',
+    ],
     ['ID', 'Stock identifier like EE-0001, ED-0012, PR-0005. Numeric IDs or blank IDs are auto-formatted on import.'],
     ['Name', 'Display name of the stock. If left blank, Assaycraft combines Promoter · Gene · Tag (or Vector).'],
     [
@@ -525,12 +527,29 @@ export function buildFreezerTemplateXlsx(seed: FreezerTemplateSeed = {}): Uint8A
     {
       name: 'Tubes',
       rows: tubeRows,
-      colWidths: [24, 11, 13, 24, 22, 17, 15, 16, 14, 18, 16, 20, 18, 18, 34, ...Array(Math.max(0, bioCols.length - 9)).fill(18)],
+      colWidths: [
+        24,
+        13,
+        24,
+        22,
+        17,
+        15,
+        16,
+        14,
+        18,
+        16,
+        20,
+        18,
+        18,
+        34,
+        ...Array(Math.max(0, bioCols.length - 9)).fill(18),
+        ...(includePositionCol ? [18] : []),
+      ],
       autoFilter: `A1:${columnName(tubeHeaders.length - 1)}${tubesMaxFilterRow}`,
       freezeRows: 1,
       validations: [
         { sqref: 'A2:A5000', formula1: 'Organization!$A$9:$A$500' },
-        { sqref: 'F2:F5000', formula1: '"Glycerol stocks,Plasmids,Primers,Seeds,Antibodies,Cell lines,Other"' },
+        { sqref: 'E2:E5000', formula1: '"Glycerol stocks,Plasmids,Primers,Seeds,Antibodies,Cell lines,Other"' },
       ],
     },
     {
@@ -592,6 +611,7 @@ export async function buildFreezerExportXlsx(freezer: Freezer, boxes: Box[], doc
   const extraBioColumns: string[] = [];
   const bioLowerSet = new Set<string>(TEMPLATE_BIO_COLUMNS.map((c) => c.toLowerCase()));
   const tubeRows: TemplateTubeRow[] = [];
+  let hasNonSequentialPositions = false;
 
   for (const b of unitBoxes) {
     const slotEntries = Object.entries(b.slots).sort(([posA], [posB]) => {
@@ -600,8 +620,16 @@ export async function buildFreezerExportXlsx(freezer: Freezer, boxes: Box[], doc
       if (pa && pb) return pa.row - pb.row || pa.col - pb.col;
       return posA.localeCompare(posB);
     });
+    let seqIdx = 0;
     for (const [pos, slot] of slotEntries) {
       if (slot.owner) continue;
+      const expectedPos = posName(Math.floor(seqIdx / b.cols), seqIdx % b.cols);
+      const parsedPos = parsePos(pos);
+      const parsedExpected = parsePos(expectedPos);
+      if (!parsedPos || !parsedExpected || parsedPos.row !== parsedExpected.row || parsedPos.col !== parsedExpected.col) {
+        hasNonSequentialPositions = true;
+      }
+      seqIdx++;
       const colDoc = resolveCollectionDoc(slot.path, slot.id);
       const colPath = colDoc?.path ?? slot.path;
       const table = await getTable(colPath);
@@ -632,6 +660,8 @@ export async function buildFreezerExportXlsx(freezer: Freezer, boxes: Box[], doc
     }
   }
 
+  const finalTubes: TemplateTubeRow[] = hasNonSequentialPositions ? tubeRows : tubeRows.map(({ position: _position, ...rest }) => rest);
+
   return buildFreezerTemplateXlsx({
     freezerName: freezer.name,
     temp: freezer.temp || '−80 °C',
@@ -647,7 +677,7 @@ export async function buildFreezerExportXlsx(freezer: Freezer, boxes: Box[], doc
       notes: '',
     })),
     extraBioColumns,
-    tubes: tubeRows,
+    tubes: finalTubes,
     starterExamples: false,
   });
 }

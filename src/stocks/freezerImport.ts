@@ -974,7 +974,7 @@ export function detectStockMapping(sheet: WorkbookSheet, headerRowIdx?: number):
 
   const nameCol = norm.findIndex((h) => /^(?:name|stock\s*name|sample|construct|item)$/i.test(h));
   const boxCol = norm.findIndex((h) => /^(?:box|box\s*(?:no\.?|num(?:ber)?|name)|cryobox|caixa|caja)$/i.test(h));
-  const posCol = norm.findIndex((h) => /^(?:pos(?:ition)?|well|slot|coord(?:inate)?|place|cell)$/i.test(h));
+  const posCol = norm.findIndex((h) => /^(?:pos(?:ition)?|well|slot|coord(?:inate)?|place|cell)(?:\s*\([^)]*\))?$/i.test(h));
   const rowCol = norm.findIndex((h) => /^row$/i.test(h));
   const colCol = norm.findIndex((h) => /^col(?:umn)?$/i.test(h));
   const freezerCol = norm.findIndex((h) => /^freezer$/i.test(h));
@@ -1098,6 +1098,9 @@ function parseExplicitPos(rawPos: string, rowHint?: string, colHint?: string): s
   if (compact) {
     const parsed = parsePos(`${compact[1]}${compact[2]}`);
     if (parsed) return posName(parsed.row, parsed.col);
+  }
+  if (/^__SEQ:\d{1,4}$/.test(s)) {
+    return s;
   }
   if (/^\d{1,3}$/.test(s)) {
     return `__LIN:${Number(s)}`;
@@ -1415,14 +1418,29 @@ export function parseStockTableSheet(
 
 // ───────────────────────────── Auto-Detection Across Sheet Modes ─────────────────────────────
 
+function hasClearStockTableHeader(sheet: WorkbookSheet): boolean {
+  for (let r = 0; r < Math.min(12, sheet.grid.length); r++) {
+    const norm = (sheet.grid[r] ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean);
+    if (norm.length < 3) continue;
+    const bioHits = norm.filter((h) =>
+      /^(?:#|id|stock\s*id|collection|type|promoter|gene|insert|tag|vector|plasmid|backbone|strain|species|resistance|bact(?:erial)?\s*(?:r|resistance)|plant\s*(?:r|resistance)|sequence|oligo|antibody)$/i.test(
+        h,
+      ),
+    ).length;
+    if (bioHits >= 2) return true;
+  }
+  return false;
+}
+
 export function detectSheetMode(sheet: WorkbookSheet): SheetMode {
   if (shouldSkipNonDataSheet(sheet)) return 'skip';
   const boxTable = extractBoxTableSections(sheet);
   if (boxTable && boxTable.sections.length > 0) return 'box-table';
-  const sideSections = extractSideViewFreezerSections(sheet);
-  if (sideSections.length > 0) return 'freezer-map';
   const wellGrids = extractBoxWellGrids(sheet);
   if (wellGrids.boxes.length > 0) return 'box-grid';
+  if (hasClearStockTableHeader(sheet)) return 'stock-table';
+  const sideSections = extractSideViewFreezerSections(sheet);
+  if (sideSections.length > 0) return 'freezer-map';
   const frontSections = extractFrontViewFreezerSections(sheet);
   if (frontSections.length > 0) return 'freezer-map';
   return 'stock-table';
@@ -1596,7 +1614,7 @@ function requiredDimsForGroup(rows: ParsedStockRow[]): { rows: number; cols: num
   let maxLinear = 0;
   for (const row of rows) {
     if (!row.posHint) continue;
-    if (row.posHint.startsWith('__LIN:')) {
+    if (row.posHint.startsWith('__LIN:') || row.posHint.startsWith('__SEQ:')) {
       const n = Number(row.posHint.slice(6));
       if (Number.isFinite(n) && n > maxLinear) maxLinear = n;
       continue;
@@ -1611,18 +1629,20 @@ function requiredDimsForGroup(rows: ParsedStockRow[]): { rows: number; cols: num
 }
 
 function candFitsGroup(cand: CandidateBox, groupSize: number, req: { rows: number; cols: number; maxLinear: number }): boolean {
+  const alreadyClaimed = Math.max(0, cand.totalSlots - cand.freeSlots);
   const neededCap = Math.max(groupSize, req.maxLinear);
-  const isEmpty = cand.freeSlots === cand.totalSlots;
-  if (!isEmpty) {
+  const canAutoExpand = cand.freeSlots === cand.totalSlots || cand.isPlanned;
+  if (!canAutoExpand) {
     return cand.freeSlots >= groupSize && req.rows <= cand.rows && req.cols <= cand.cols && req.maxLinear <= cand.totalSlots;
   }
+  const combinedCap = Math.max(alreadyClaimed + groupSize, neededCap);
   const fitRows = Math.max(cand.rows, req.rows);
   const fitCols = Math.max(cand.cols, req.cols);
-  if (fitRows <= 26 && fitCols <= 24 && fitRows * fitCols >= neededCap) return true;
-  if (neededCap <= 100) {
+  if (fitRows <= 26 && fitCols <= 24 && fitRows * fitCols >= combinedCap) return true;
+  if (combinedCap <= 100) {
     const expRows = Math.max(fitRows, 10);
     const expCols = Math.max(fitCols, 10);
-    return expRows <= 26 && expCols <= 24 && expRows * expCols >= neededCap;
+    return expRows <= 26 && expCols <= 24 && expRows * expCols >= combinedCap;
   }
   return false;
 }
@@ -1633,7 +1653,7 @@ export function suggestBoxTargets(
   reservedTargets = new Set<string>(),
 ): Record<string, BoxTargetAssignment> {
   const assignments: Record<string, BoxTargetAssignment> = {};
-  const usedKeys = new Set<string>(reservedTargets);
+  const usedInSheet = new Set<string>();
   const groupCount = sheet.parsedStocks.groups.length;
   const sheetInfo = tokenizeMatchText(`${sheet.collectionTitle} ${sheet.sheetName}`);
 
@@ -1647,7 +1667,7 @@ export function suggestBoxTargets(
 
     let best: { cand: CandidateBox; score: number } | null = null;
     for (const cand of candidates) {
-      if (usedKeys.has(cand.key)) continue;
+      if (usedInSheet.has(cand.key)) continue;
       // Exact coordinate hints win immediately if free capacity & explicit wells fit
       if (
         g.targetRack &&
@@ -1674,6 +1694,8 @@ export function suggestBoxTargets(
         }
         continue;
       }
+
+      if (reservedTargets.has(cand.key)) continue;
 
       const candInfo = tokenizeMatchText(cand.name);
       // Number matching rule: if group specifies a box number (e.g. Box 3) and candidate also has numbers, require overlap.
@@ -1724,7 +1746,7 @@ export function suggestBoxTargets(
     }
 
     if (best) {
-      usedKeys.add(best.cand.key);
+      usedInSheet.add(best.cand.key);
       assignments[g.key] = { groupKey: g.key, target: best.cand.key, newBoxName: g.label };
     } else {
       assignments[g.key] = { groupKey: g.key, target: 'new', newBoxName: g.label };
@@ -1855,10 +1877,14 @@ export function analyzeWorkbookSheets(
       title: string;
       hasExplicitName: boolean;
       rows: string[][];
+      rowSeqMeta: { seqInBox: number; boxNorm: string }[];
       typeCounts: Map<string, number>;
     }
     const buckets: Bucket[] = [];
     const bucketByKey = new Map<string, Bucket>();
+    const boxSeqCounter = new Map<string, number>();
+    const bucketsPerBox = new Map<string, Set<string>>();
+    const boxesWithExplicitWells = new Set<string>();
     let curBox = shouldForwardFillBox ? mergedValueAt(sheet.grid, byCell, hr + 1, mapping.boxCol) || 'Box 1' : '';
     let curCol = '';
 
@@ -1892,6 +1918,7 @@ export function analyzeWorkbookSheets(
           title: colTitle,
           hasExplicitName: Boolean(colTitle),
           rows: [],
+          rowSeqMeta: [],
           typeCounts: new Map(),
         };
         bucketByKey.set(normKey, bucket);
@@ -1905,7 +1932,26 @@ export function analyzeWorkbookSheets(
           if (mv) rowCopy[hc] = mv;
         }
       }
+      const rowBoxLabel = hasBoxCol && shouldForwardFillBox ? (rowCopy[mapping.boxCol] ?? '').trim() || curBox : '';
+      const boxNorm = rowBoxLabel ? normBoxKey(rowBoxLabel) : '__SHEET__';
+      const seqInBox = (boxSeqCounter.get(boxNorm) ?? 0) + 1;
+      boxSeqCounter.set(boxNorm, seqInBox);
+      let boxBucketSet = bucketsPerBox.get(boxNorm);
+      if (!boxBucketSet) {
+        boxBucketSet = new Set<string>();
+        bucketsPerBox.set(boxNorm, boxBucketSet);
+      }
+      boxBucketSet.add(normKey);
+      if (
+        (mapping.posCol >= 0 && (rowCopy[mapping.posCol] ?? '').trim() !== '') ||
+        (mapping.rowCol >= 0 && (rowCopy[mapping.rowCol] ?? '').trim() !== '') ||
+        (mapping.colCol >= 0 && (rowCopy[mapping.colCol] ?? '').trim() !== '')
+      ) {
+        boxesWithExplicitWells.add(boxNorm);
+      }
+
       bucket.rows.push(rowCopy);
+      bucket.rowSeqMeta.push({ seqInBox, boxNorm });
 
       if (typeCol >= 0) {
         const explicitT = parseExplicitStockType(mergedValueAt(sheet.grid, byCell, r, typeCol));
@@ -1920,10 +1966,38 @@ export function analyzeWorkbookSheets(
       const headerSlice = (sheet.grid[hr] ?? []).slice(0, headerWidth);
       buckets.forEach((b, bi) => {
         const colTitle = b.hasExplicitName ? b.title : defaultTitle;
+        const hasSharedBoxSeq = b.rowSeqMeta.some((m) => (bucketsPerBox.get(m.boxNorm)?.size ?? 0) >= 2 && !boxesWithExplicitWells.has(m.boxNorm));
+        let virtualHeader = headerSlice;
+        let virtualRows = b.rows;
+        if (hasSharedBoxSeq) {
+          if (mapping.posCol >= 0) {
+            virtualRows = b.rows.map((rCopy, ri) => {
+              const meta = b.rowSeqMeta[ri];
+              if ((bucketsPerBox.get(meta.boxNorm)?.size ?? 0) < 2 || boxesWithExplicitWells.has(meta.boxNorm)) return rCopy;
+              const padded = [...rCopy];
+              while (padded.length <= mapping.posCol) padded.push('');
+              padded[mapping.posCol] = `__SEQ:${meta.seqInBox}`;
+              return padded;
+            });
+          } else {
+            virtualHeader = [...headerSlice];
+            while (virtualHeader.length < headerWidth) virtualHeader.push('');
+            virtualHeader.push('Position (optional)');
+            virtualRows = b.rows.map((rCopy, ri) => {
+              const meta = b.rowSeqMeta[ri];
+              const token =
+                (bucketsPerBox.get(meta.boxNorm)?.size ?? 0) >= 2 && !boxesWithExplicitWells.has(meta.boxNorm) ? `__SEQ:${meta.seqInBox}` : '';
+              const head = rCopy.slice(0, headerWidth);
+              while (head.length < headerWidth) head.push('');
+              const tail = rCopy.slice(headerWidth);
+              return [...head, token, ...tail];
+            });
+          }
+        }
         const virtualSheet: WorkbookSheet = {
           fileName: sheet.fileName,
           name: colTitle,
-          grid: [headerSlice, ...b.rows],
+          grid: [virtualHeader, ...virtualRows],
           merges: [],
         };
         const virtualMapping = detectStockMapping(virtualSheet, 0);
@@ -2012,7 +2086,14 @@ export function analyzeWorkbookSheets(
     if (d.mode === 'stock-table' || d.mode === 'box-grid') {
       d.boxAssignments = suggestBoxTargets(d, candidates, reservedTargets);
       for (const a of Object.values(d.boxAssignments)) {
-        if (a.target !== 'new' && a.target !== 'skip') reservedTargets.add(a.target);
+        if (a.target !== 'new' && a.target !== 'skip') {
+          reservedTargets.add(a.target);
+          const g = d.parsedStocks.groups.find((x) => x.key === a.groupKey);
+          const cand = candidates.find((c) => c.key === a.target);
+          if (cand && g) {
+            cand.freeSlots = Math.max(0, cand.freeSlots - g.rows.length);
+          }
+        }
       }
       // If a matched candidate lives inside a specific freezer, point targetFreezerKey there for any unmatched boxes
       const firstMatched = Object.values(d.boxAssignments).find((a) => a.target !== 'new' && a.target !== 'skip');
@@ -2219,9 +2300,59 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
 
   // Track occupied wells virtually across existing + newly created placements
   const occupiedByBoxId = new Map<string, Set<string>>();
+  const initialOccupiedByBoxId = new Map<string, Set<string>>();
+  const initialFreeOrderByBoxId = new Map<string, string[]>();
+  const nextSeqByBoxId = new Map<string, number>();
   for (const b of currentFreezers.boxes) {
-    occupiedByBoxId.set(b.id, new Set(Object.keys(b.slots)));
+    const initSet = new Set(Object.keys(b.slots));
+    occupiedByBoxId.set(b.id, new Set(initSet));
+    initialOccupiedByBoxId.set(b.id, initSet);
   }
+
+  // Pre-expand empty / planned boxes using combined rows across all active drafts targeting each box
+  const combinedRowsByBoxTarget = new Map<string, ParsedStockRow[]>();
+  for (const d of active) {
+    if ((d.mode !== 'stock-table' && d.mode !== 'box-grid') || !d.placeInFreezers) continue;
+    for (const g of d.parsedStocks.groups) {
+      if (!g.rows.length) continue;
+      const assign = d.boxAssignments[g.key];
+      if (!assign || assign.target === 'skip') continue;
+      const list = combinedRowsByBoxTarget.get(assign.target) ?? [];
+      list.push(...g.rows);
+      combinedRowsByBoxTarget.set(assign.target, list);
+    }
+  }
+  for (const [targetKey, allRows] of combinedRowsByBoxTarget.entries()) {
+    const boxMeta = resolvedBoxObjByKey.get(targetKey);
+    if (!boxMeta) continue;
+    const initialOccupied = initialOccupiedByBoxId.get(boxMeta.id)?.size ?? 0;
+    if (initialOccupied > 0) continue;
+    const reqDims = requiredDimsForGroup(allRows);
+    if (reqDims.rows > boxMeta.rows || reqDims.cols > boxMeta.cols) {
+      boxMeta.rows = Math.max(boxMeta.rows, reqDims.rows);
+      boxMeta.cols = Math.max(boxMeta.cols, reqDims.cols);
+    }
+    const neededCap = Math.max(allRows.length, reqDims.maxLinear);
+    if (boxMeta.rows * boxMeta.cols < neededCap && neededCap <= 100) {
+      boxMeta.rows = Math.max(boxMeta.rows, 10);
+      boxMeta.cols = Math.max(boxMeta.cols, 10);
+    }
+  }
+
+  const getInitialFreeOrder = (boxMeta: { id: string; rows: number; cols: number }): string[] => {
+    let cached = initialFreeOrderByBoxId.get(boxMeta.id);
+    if (cached) return cached;
+    const initTaken = initialOccupiedByBoxId.get(boxMeta.id);
+    cached = [];
+    for (let rr = 0; rr < boxMeta.rows; rr++) {
+      for (let cc = 0; cc < boxMeta.cols; cc++) {
+        const p = posName(rr, cc);
+        if (!initTaken?.has(p)) cached.push(p);
+      }
+    }
+    initialFreeOrderByBoxId.set(boxMeta.id, cached);
+    return cached;
+  };
 
   for (const d of active) {
     if (d.mode !== 'stock-table' && d.mode !== 'box-grid') continue;
@@ -2269,42 +2400,59 @@ export async function executeFreezerImport(opts: ExecuteImportOptions): Promise<
               taken = new Set<string>();
               occupiedByBoxId.set(boxMeta.id, taken);
             }
-            const grpRows = parsedStocks.groups.find((g) => g.key === r.groupKey)?.rows ?? [];
-            const reqDims = requiredDimsForGroup(grpRows);
-            if (taken.size === 0) {
-              if (reqDims.rows > boxMeta.rows || reqDims.cols > boxMeta.cols) {
-                boxMeta.rows = Math.max(boxMeta.rows, reqDims.rows);
-                boxMeta.cols = Math.max(boxMeta.cols, reqDims.cols);
-              }
-              const neededCap = Math.max(grpRows.length, reqDims.maxLinear);
-              if (boxMeta.rows * boxMeta.cols < neededCap && neededCap <= 100) {
-                boxMeta.rows = Math.max(boxMeta.rows, 10);
-                boxMeta.cols = Math.max(boxMeta.cols, 10);
-              }
-            }
             let chosenPos: string | null = null;
             if (r.posHint) {
-              if (r.posHint.startsWith('__LIN:')) {
+              if (r.posHint.startsWith('__SEQ:')) {
+                const seqIdx = Number(r.posHint.slice(6)) - 1;
+                const freeOrder = getInitialFreeOrder(boxMeta);
+                const candidatePos = seqIdx >= 0 && seqIdx < freeOrder.length ? freeOrder[seqIdx] : undefined;
+                if (candidatePos && !taken.has(candidatePos)) {
+                  chosenPos = candidatePos;
+                  const parsed = parsePos(candidatePos);
+                  if (parsed) {
+                    const linIdx = parsed.row * boxMeta.cols + parsed.col;
+                    nextSeqByBoxId.set(boxMeta.id, Math.max(nextSeqByBoxId.get(boxMeta.id) ?? 0, linIdx + 1));
+                  }
+                }
+              } else if (r.posHint.startsWith('__LIN:')) {
                 const idx = Number(r.posHint.slice(6)) - 1;
                 if (idx >= 0 && idx < boxMeta.rows * boxMeta.cols) {
                   const candidatePos = posName(Math.floor(idx / boxMeta.cols), idx % boxMeta.cols);
-                  if (!taken.has(candidatePos)) chosenPos = candidatePos;
+                  if (!taken.has(candidatePos)) {
+                    chosenPos = candidatePos;
+                    nextSeqByBoxId.set(boxMeta.id, Math.max(nextSeqByBoxId.get(boxMeta.id) ?? 0, idx + 1));
+                  }
                 }
               } else {
                 const parsed = parsePos(r.posHint);
                 if (parsed && parsed.row < boxMeta.rows && parsed.col < boxMeta.cols) {
                   const candidatePos = posName(parsed.row, parsed.col);
-                  if (!taken.has(candidatePos)) chosenPos = candidatePos;
+                  if (!taken.has(candidatePos)) {
+                    chosenPos = candidatePos;
+                    const linIdx = parsed.row * boxMeta.cols + parsed.col;
+                    nextSeqByBoxId.set(boxMeta.id, Math.max(nextSeqByBoxId.get(boxMeta.id) ?? 0, linIdx + 1));
+                  }
                 }
               }
             }
             if (!chosenPos) {
-              outer: for (let rr = 0; rr < boxMeta.rows; rr++) {
-                for (let cc = 0; cc < boxMeta.cols; cc++) {
-                  const candidatePos = posName(rr, cc);
+              const totalCells = boxMeta.rows * boxMeta.cols;
+              const startIdx = Math.min(totalCells, Math.max(0, nextSeqByBoxId.get(boxMeta.id) ?? 0));
+              for (let idx = startIdx; idx < totalCells; idx++) {
+                const candidatePos = posName(Math.floor(idx / boxMeta.cols), idx % boxMeta.cols);
+                if (!taken.has(candidatePos)) {
+                  chosenPos = candidatePos;
+                  nextSeqByBoxId.set(boxMeta.id, idx + 1);
+                  break;
+                }
+              }
+              if (!chosenPos) {
+                for (let idx = 0; idx < startIdx; idx++) {
+                  const candidatePos = posName(Math.floor(idx / boxMeta.cols), idx % boxMeta.cols);
                   if (!taken.has(candidatePos)) {
                     chosenPos = candidatePos;
-                    break outer;
+                    nextSeqByBoxId.set(boxMeta.id, idx + 1);
+                    break;
                   }
                 }
               }
